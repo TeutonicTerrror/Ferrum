@@ -5,6 +5,7 @@
 #include "modules.hpp"
 #include <algorithm>
 #include <mutex>
+#include <optional>
 #include <atomic>
 #include <cmath>
 #include <unordered_map>
@@ -117,6 +118,65 @@ bool hostPlayer(std::byte* actor) {
     auto* runtime = serverComponent(actor, runtimeType, 8);
     return runtime && at<std::uint64_t>(runtime, 0) == expected;
 }
+std::atomic<int> veinLimit = 0;
+std::atomic<bool> diagonalVeins = true;
+bool (*destroyBlock)(std::byte*, const native::Block*, unsigned char) = nullptr;
+
+std::string_view oreFamily(std::string_view name) {
+    if (name.starts_with("minecraft:")) name.remove_prefix(10);
+    if (name.starts_with("lit_")) name.remove_prefix(4);
+    if (name.starts_with("deepslate_")) name.remove_prefix(10);
+    if (name == "lit_redstone_ore") return "redstone_ore";
+    return name.ends_with("_ore") || name == "ancient_debris" ? name : std::string_view{};
+}
+std::string_view oreAt(std::byte* region, const native::Block& block) {
+    auto* value = callVirtual<std::byte*>(region, 2, &block);
+    auto* type = value ? at<std::byte*>(value, 0x68) : nullptr;
+    return type ? oreFamily(native::view(at<Text>(type, 0x98))) : std::string_view{};
+}
+template <typename Mine>
+void mineVein(native::Block first, int limit, bool diagonal, Mine mine) {
+    std::array<native::Block, 64> queue{first};
+    int count = 1;
+    for (int i = 0; i < count; ++i) {
+        const auto origin = queue[i];
+        for (int x = -1; x <= 1; ++x) {
+            for (int y = -1; y <= 1; ++y) {
+                for (int z = -1; z <= 1; ++z) {
+                    const int axes = (x != 0) + (y != 0) + (z != 0);
+                    if (!axes || (!diagonal && axes != 1)) continue;
+                    const native::Block next{origin.x + x, origin.y + y, origin.z + z};
+                    const auto mined = mine(next);
+                    if (!mined.has_value()) return;
+                    if (!*mined) continue;
+                    queue[count++] = next;
+                    if (count >= limit) return;
+                }
+            }
+        }
+    }
+}
+bool breakOre(std::byte* mode, const native::Block* position, unsigned char face) {
+    const int limit = veinLimit.load();
+    auto* actor = at<std::byte*>(mode, 8);
+    if (!limit || !position || !hostPlayer(actor)) return destroyBlock(mode, position, face);
+    auto* dimension = at<std::byte*>(actor, 0x1F0);
+    auto* region = dimension ? callVirtual<std::byte*>(dimension, 13) : nullptr;
+    const auto heldTool = [&] { return itemOf(callVirtual<std::byte*>(actor, 77)); };
+    auto* tool = heldTool();
+    if (!region || !tool || !itemName(tool).ends_with("_pickaxe")) return destroyBlock(mode, position, face);
+    const auto first = *position;
+    const auto ore = oreAt(region, first);
+    const bool result = destroyBlock(mode, position, face);
+    if (!result || ore.empty() || dimension != at<std::byte*>(actor, 0x1F0) || oreAt(region, first) == ore) return result;
+    mineVein(first, limit, diagonalVeins.load(), [&](const native::Block& next) -> std::optional<bool> {
+        if (oreAt(region, next) != ore) return false;
+        if (heldTool() != tool || !destroyBlock(mode, &next, face)) return std::nullopt;
+        if (dimension != at<std::byte*>(actor, 0x1F0) || oreAt(region, next) == ore) return std::nullopt;
+        return true;
+    });
+    return result;
+}
 bool isTotem(std::byte* stack) {
     auto* item = itemOf(stack);
     if (!item) return false;
@@ -160,6 +220,9 @@ bool travel(std::byte* actor) {
 void attachHost() {
     serverOffhand = memory::findUnique("55 56 48 81 EC E8 00 00 00 48 8D AC 24 80 00 00 00 48 C7 45 60 FE FF FF FF 48 89 CE E8 ? ? ? ? 48 8D 4D A0 B2 77 49 89 F0");
     copyStack = reinterpret_cast<decltype(copyStack)>(memory::findUnique("56 57 48 83 EC 28 48 89 D6 48 89 CF E8 ? ? ? ? 48 8D 05 ? ? ? ? 48 89 07 48 8D 87 80 00 00 00 C7 87 80 00 00 00 00 00 00 00 C6 87 90 00 00 00 00 48 89 44 24 20 48 0F BE 8E 90 00"));
+    auto* destroy = memory::findUnique("55 41 57 41 56 41 55 41 54 56 57 53 48 83 EC 78 48 8D 6C 24 70 48 C7 45 00 FE FF FF FF 44 89 C3 48 89 D7 48 89 CE 48 8B 49 08 48 8B 91 F8 01 00 00");
+    module(Id::VeinMiner).available = serverOffhand && destroy && memory::hook(destroy, reinterpret_cast<void*>(breakOre), reinterpret_cast<void**>(&destroyBlock));
+    log::info("Vein Miner {}", module(Id::VeinMiner).available);
     auto* tick = memory::findUnique("55 41 57 41 56 56 57 53 48 81 EC B8 00 00 00 48 8D AC 24 80 00 00 00 48 C7 45 30 FE FF FF FF 48 89 CE 4C 8B 41 10 8B 41 18 49 8B 50 48");
     auto* check = memory::findUnique("48 83 EC 28 80 B9 99 02 00 00 00 74 07 31 C0 48 83 C4 28 C3 48 83 C1 08 E8 ? ? ? ? 85 C0 0F 9F C0 48 83 C4 28");
     portalCaller = memory::findUnique("84 C0 74 41 8B 4B 14 8B 43 18 8D 51 01 89 53 14 39 C1 7C 31 89 43 14");
@@ -172,7 +235,11 @@ void updateHost(std::byte* self) {
     const auto& portal = module(Id::InstantPortal);
     autoTotem = totem.enabled && totem.available;
     instantPortal = portal.enabled && portal.available;
-    auto* runtime = self && (autoTotem || instantPortal) ? component(self, runtimeType, 8) : nullptr;
+    const auto& miner = module(Id::VeinMiner);
+    const bool mining = miner.enabled && miner.available;
+    if (mining) diagonalVeins = miner.flag("diagonal");
+    veinLimit = mining ? std::clamp(static_cast<int>(miner.number("limit")), 2, 64) : 0;
+    auto* runtime = self && (autoTotem || instantPortal || mining) ? component(self, runtimeType, 8) : nullptr;
     hostRuntime = runtime ? at<std::uint64_t>(runtime, 0) : 0;
 }
 Item describe(std::byte* stack) {

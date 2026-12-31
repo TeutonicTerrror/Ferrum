@@ -9,7 +9,7 @@ enum class Id {
     FpsBoost, DirectX11, LowFire, NoFog, AdaptiveLod, FramePacing, FrameGeneration, LighterEffects,
     Fps, FrameTime, Cps, Keystrokes, Coordinates, Clock, Ping, Server, Speed, Compass, Armor, ItemCounter, BowCharge, BreakProgress, Combo, Reach, BlockInfo, SprintStatus, PlayerList, DebugInfo, Scoreboard, BossBar, PaperDoll, GameCoordinates, GuiScale, ShulkerPreview,
     Fullbright, XRay, Freelook, Zoom, LookBehind, CinematicCamera, MotionBlur, TimeChanger, ClearWeather, SkyColor, Hitboxes, BlockOutline, ChunkBorders, HealthWarning, OwnNametag, Nickname,
-    AlwaysSprint, Sprint, Sneak, TextHotkey, CommandShortcuts, KillSound, Chunkbase, CopyCoordinates, Waypoints, TntTimer, PackSwitcher, Locator, SkinStealer, Glass, LiquidTints, MilkBucket, Freecam, GiveXP, Trajectories, DynamicLighting, AutoTotem, InstantPortal,
+    AlwaysSprint, Sprint, Sneak, TextHotkey, CommandShortcuts, KillSound, Chunkbase, CopyCoordinates, Waypoints, TntTimer, PackSwitcher, Locator, SkinStealer, Glass, LiquidTints, MilkBucket, Freecam, GiveXP, Trajectories, DynamicLighting, AutoTotem, InstantPortal, VeinMiner,
     Count
 };
 enum class Category { Performance, Hud, Visual, Gameplay, Exploits, Count };
