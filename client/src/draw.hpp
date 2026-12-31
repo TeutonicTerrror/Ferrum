@@ -20,6 +20,8 @@ extern float fade;
 ImU32 tint(ImU32 color, float alpha);
 ImU32 blend(ImU32 from, ImU32 to, float amount);
 ImU32 unpack(float packed);
+ImU32 structureColor(int id);
+void structureIcon(ImDrawList* list, int id, ImVec2 center, float size, ImU32 color);
 float spring(ImGuiID id, float target, float stiffness = 520, float damping = 46);
 void write(ImDrawList* list, ImFont* font, float size, ImVec2 place, ImU32 color, const std::string& text, float wrap = 0);
 ImVec2 measure(ImFont* font, float size, const std::string& text, float wrap = 0);

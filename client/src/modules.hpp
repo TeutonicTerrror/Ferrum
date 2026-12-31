@@ -9,10 +9,10 @@ enum class Id {
     FpsBoost, DirectX11, LowFire, NoFog, AdaptiveLod, FramePacing, FrameGeneration, LighterEffects,
     Fps, FrameTime, Cps, Keystrokes, Coordinates, Clock, Ping, Server, Speed, Compass, Armor, ItemCounter, BowCharge, BreakProgress, Combo, Reach, BlockInfo, SprintStatus, PlayerList, DebugInfo, Scoreboard, BossBar, PaperDoll, GameCoordinates, GuiScale, ShulkerPreview,
     Fullbright, XRay, Freelook, Zoom, LookBehind, CinematicCamera, MotionBlur, TimeChanger, ClearWeather, SkyColor, Hitboxes, BlockOutline, ChunkBorders, HealthWarning, OwnNametag, Nickname,
-    AlwaysSprint, Sprint, Sneak, TextHotkey, CommandShortcuts, KillSound, Chunkbase, CopyCoordinates, Waypoints, TntTimer, PackSwitcher, Locator, SkinStealer, Glass, LiquidTints,
+    AlwaysSprint, Sprint, Sneak, TextHotkey, CommandShortcuts, KillSound, Chunkbase, CopyCoordinates, Waypoints, TntTimer, PackSwitcher, Locator, SkinStealer, Glass, LiquidTints, MilkBucket, Freecam, GiveXP, Trajectories, DynamicLighting, AutoTotem, InstantPortal,
     Count
 };
-enum class Category { Performance, Hud, Visual, Gameplay, Count };
+enum class Category { Performance, Hud, Visual, Gameplay, Exploits, Count };
 struct StructureType {
     int id;
     const char* name;
@@ -40,6 +40,7 @@ struct Module {
     std::string description = {};
     Category category = Category::Hud;
     bool enabled = false;
+    bool favorite = false;
     int bind = 0;
     bool bindable = false;
     bool holds = false;
@@ -71,6 +72,10 @@ int& menuKey();
 std::filesystem::path clientFolder();
 void loadConfig(const std::filesystem::path& file);
 void saveConfig();
+std::vector<std::string> configPresets();
+bool savePreset(const std::string& name);
+bool loadPreset(const std::string& name);
+bool deletePreset(const std::string& name);
 void setText(Setting& setting, const std::string& value);
 void resetModule(Module& entry);
 std::string keyName(int key);

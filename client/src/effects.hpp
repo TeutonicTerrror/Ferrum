@@ -19,5 +19,6 @@ void update();
 void drawStacks(std::byte* context, const std::vector<Stack>& stacks);
 void drawWorld(void* renderer, void* context);
 void trigger();
+void giveXP();
 Fight fight();
 }

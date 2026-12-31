@@ -56,6 +56,20 @@ ImVec2 figure(ImDrawList* list, ImVec2 from, const std::string& value, const std
     if (!extra.empty()) label(list, 14, {from.x + size.x - more, from.y + (size.y - name.y) / 2 + scale}, soft, extra);
     return size;
 }
+ImVec2 structureFigure(ImDrawList* list, ImVec2 from, const ui::NearbyStructure& row) {
+    const std::string distance = std::format("{:.0f} m", row.distance);
+    const ImVec2 name = measure(medium, 20, row.name);
+    const ImVec2 unit = measure(medium, 14, distance);
+    const float icon = 18 * scale;
+    const float gap = 7 * scale;
+    const float spacing = 5 * scale;
+    const ImVec2 size{12 * scale + icon + gap + name.x + spacing + unit.x + 12 * scale, 32 * scale};
+    plate(list, from, size);
+    structureIcon(list, row.id, {from.x + 12 * scale + icon / 2, from.y + size.y / 2}, icon, structureColor(row.id));
+    label(list, 20, {from.x + 12 * scale + icon + gap, from.y + (size.y - name.y) / 2}, ink, row.name);
+    label(list, 14, {from.x + 12 * scale + icon + gap + name.x + spacing, from.y + (size.y - unit.y) / 2 + scale}, soft, distance);
+    return size;
+}
 void keycap(ImDrawList* list, ImVec2 from, ImVec2 size, const std::string& name, bool down, const std::string& extra = {}) {
     ImGui::PushID("keys");
     const float heat = std::clamp(spring(ImGui::GetID(name.c_str()), down ? 1.0f : 0.0f, 900, 50), 0.0f, 1.0f);
@@ -247,7 +261,7 @@ ImVec2 widget(ImDrawList* list, const Module& entry, ImVec2 from, bool editing) 
         ImVec2 size{};
         const std::size_t count = std::min<std::size_t>(rows.size(), 5);
         for (std::size_t index = 0; index < count; ++index) {
-            const auto row = figure(list, from + ImVec2{0, size.y}, rows[index].name, std::format("{:.0f} m", rows[index].distance));
+            const auto row = structureFigure(list, from + ImVec2{0, size.y}, rows[index]);
             size.x = std::max(size.x, row.x);
             size.y += row.y + 2 * scale;
         }

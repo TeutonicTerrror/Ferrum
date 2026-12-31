@@ -1,5 +1,6 @@
 // Ferrum Client Copyright © 2027 TeutonicTerror (teutonicterror.pages.dev/)
 #include "ui.hpp"
+#include "effects.hpp"
 #include "draw.hpp"
 #include "game.hpp"
 #include "hud.hpp"
@@ -41,15 +42,18 @@ std::atomic<bool> writing = false;
 std::atomic<bool> leaving = false;
 bool openHandled = false;
 bool editing = false;
+bool presetsOpen = false;
 int* capture = nullptr;
 int category = all;
 Module* page = nullptr;
 Scroll gridScroll;
 Scroll pageScroll;
 Scroll panelScroll;
+Scroll presetScroll;
 int structureDimension = 0;
 std::string structureSource;
 std::array<char, 64> search{};
+std::array<char, 64> presetName{};
 std::array<char, 256> draft{};
 const Setting* drafted = nullptr;
 
@@ -134,6 +138,10 @@ void flip(Module& entry) {
     entry.enabled = !entry.enabled;
     saveConfig();
 }
+void flipFavorite(Module& entry) {
+    entry.favorite = !entry.favorite;
+    saveConfig();
+}
 void tuneIcon(ImDrawList* list, ImVec2 center, ImU32 color) {
     const float half = 7 * scale;
     const float line = 1.5f * scale;
@@ -144,6 +152,16 @@ void tuneIcon(ImDrawList* list, ImVec2 center, ImU32 color) {
         list->AddLine({knob + 2.5f * scale, y}, {center.x + half, y}, tint(color, 1), line);
         list->AddCircle({knob, y}, 2.5f * scale, tint(color, 1), 0, line);
     }
+}
+void starIcon(ImDrawList* list, ImVec2 center, float radius, ImU32 color, bool filled) {
+    ImVec2 points[10];
+    for (int index = 0; index < 10; ++index) {
+        const float angle = -IM_PI / 2 + static_cast<float>(index) * IM_PI / 5;
+        const float reach = index % 2 == 0 ? radius : radius * 0.45f;
+        points[index] = {center.x + std::cos(angle) * reach, center.y + std::sin(angle) * reach};
+    }
+    if (filled) list->AddConvexPolyFilled(points, 10, color);
+    else list->AddPolyline(points, 10, color, ImDrawFlags_Closed, 1.5f * scale);
 }
 void brandMark(ImDrawList* list, ImVec2 from, float size) {
     const float unit = size / 512.0f;
@@ -183,13 +201,18 @@ void tile(ImDrawList* list, Module& entry, ImVec2 from, ImVec2 to) {
     const float active = glow("active", entry.enabled && entry.available ? 1.0f : 0.0f);
     list->AddRectFilled(from, to, tint(blend(blend(sunken, raised, active), lifted, lift * 0.5f), 1), 10 * scale);
     write(list, medium, 16, from + ImVec2{14 * scale, 12 * scale}, blend(quiet, ink, entry.available ? 0.7f + active * 0.3f : 0.0f), entry.name);
-    write(list, medium, 14, from + ImVec2{14 * scale, 38 * scale}, quiet, note, to.x - from.x - 56 * scale);
+    write(list, medium, 14, from + ImVec2{14 * scale, 38 * scale}, quiet, note, to.x - from.x - 92 * scale);
     if (entry.available) switchPlate(list, {to.x - 50 * scale, from.y + 12 * scale}, entry.enabled);
+    const ImVec2 star{to.x - 78 * scale, to.y - 38 * scale};
+    if (area("favorite", star, star + ImVec2{34 * scale, 30 * scale})) flipFavorite(entry);
+    const float heat = glow("star", ImGui::IsItemHovered() ? 1.0f : 0.0f);
+    if (heat > 0.01f) list->AddRectFilled(star, star + ImVec2{34 * scale, 30 * scale}, tint(IM_COL32_WHITE, heat * 0.12f), 7 * scale);
+    starIcon(list, star + ImVec2{17 * scale, 15 * scale}, 8 * scale, tint(entry.favorite ? bright : blend(quiet, ink, heat), 1), entry.favorite);
     if (settings) {
         if (area("settings", corner, corner + ImVec2{32 * scale, 30 * scale})) show(entry);
-        const float heat = glow("gear", ImGui::IsItemHovered() ? 1.0f : 0.0f);
-        if (heat > 0.01f) list->AddRectFilled(corner, corner + ImVec2{32 * scale, 30 * scale}, tint(IM_COL32_WHITE, heat * 0.12f), 7 * scale);
-        tuneIcon(list, corner + ImVec2{16 * scale, 15 * scale}, blend(quiet, ink, heat));
+        const float gearHeat = glow("gear", ImGui::IsItemHovered() ? 1.0f : 0.0f);
+        if (gearHeat > 0.01f) list->AddRectFilled(corner, corner + ImVec2{32 * scale, 30 * scale}, tint(IM_COL32_WHITE, gearHeat * 0.12f), 7 * scale);
+        tuneIcon(list, corner + ImVec2{16 * scale, 15 * scale}, blend(quiet, ink, gearHeat));
     }
     ImGui::PopID();
 }
@@ -210,8 +233,13 @@ void grid(ImDrawList* list, ImVec2 from, ImVec2 to) {
     field("##search", "Search mods", search.data(), search.size(), {from.x, from.y + 20 * scale}, to.x - from.x, true);
     if (before != search.data()) gridScroll = {};
     beginScroll(gridScroll, top, bottom);
+    std::vector<Module*> shown;
     for (Module& entry : modules()) {
-        if (!matches(entry)) continue;
+        if (matches(entry)) shown.push_back(&entry);
+    }
+    std::stable_partition(shown.begin(), shown.end(), [](const Module* entry) { return entry->favorite; });
+    for (Module* candidate : shown) {
+        Module& entry = *candidate;
         const float x = from.x + static_cast<float>(index % columns) * (width + gap);
         const float y = std::floor(top.y + static_cast<float>(index / columns) * step - gridScroll.shown);
         ++index;
@@ -332,6 +360,8 @@ void leave() {
     if (editing) {
         editing = false;
         hud::drop();
+    } else if (presetsOpen) {
+        presetsOpen = false;
     } else if (page) {
         page = nullptr;
     } else {
@@ -389,6 +419,16 @@ void settingsPage(ImDrawList* list, Module& entry, ImVec2 from, ImVec2 to) {
             saveConfig();
         }
     }
+    if (entry.id == Id::AutoTotem || entry.id == Id::InstantPortal) {
+        row("Hosted worlds", "Activate Ferrum Helpers in Behavior Packs and enable cheats", 58);
+        if (entry.id == Id::InstantPortal) row("Temporary Creative mode", "Restores your previous game mode after entering the portal", 58);
+        else row("Off-hand swap", "Moves the previous item into the totem’s inventory slot", 58);
+    }
+    if (entry.id == Id::GiveXP) {
+        const bool ready = entry.enabled && game::inWorld() && world::snapshot().server.empty();
+        const float center = row("Give XP", ready ? "Requires cheats in your own world" : "Enable Give XP in a world you host", 58);
+        if (button(list, "give", "Give", {to.x - 120 * scale, center - 17 * scale}, {to.x, center + 17 * scale}) && ready) effects::giveXP();
+    }
     const float middle = row("Defaults", "Puts back the settings above", 58);
     if (button(list, "reset", "Reset", {to.x - 120 * scale, middle - 17 * scale}, {to.x, middle + 17 * scale})) {
         resetModule(entry);
@@ -396,6 +436,49 @@ void settingsPage(ImDrawList* list, Module& entry, ImVec2 from, ImVec2 to) {
     }
     endScroll(list, pageScroll, top, bottom, y + pageScroll.shown - top.y + 12 * scale);
     ImGui::PopID();
+}
+std::string trimmed(const char* value) {
+    std::string text = value;
+    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front()))) text.erase(text.begin());
+    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back()))) text.pop_back();
+    return text;
+}
+void presetsPage(ImDrawList* list, ImVec2 from, ImVec2 to) {
+    const ImVec2 top{from.x, from.y + 160 * scale};
+    const ImVec2 bottom{to.x, to.y - 2 * scale};
+    if (button(list, "back", "Back", {from.x, from.y + 20 * scale}, {from.x + 68 * scale, from.y + 54 * scale})) leave();
+    write(list, medium, 20, {from.x + 84 * scale, from.y + 25 * scale}, ink, "Config presets");
+    write(list, medium, 15, {from.x, from.y + 70 * scale}, quiet, "Save your setup, then load it at any time");
+    const float entryY = from.y + 104 * scale;
+    field("##preset", "Preset name", presetName.data(), presetName.size(), {from.x, entryY}, 300 * scale);
+    if (button(list, "savePreset", "Save", {from.x + 312 * scale, entryY}, {from.x + 396 * scale, entryY + 34 * scale}, true)) {
+        const std::string name = trimmed(presetName.data());
+        if (!name.empty()) savePreset(name);
+    }
+    write(list, medium, 14, {from.x + 412 * scale, entryY + 10 * scale}, quiet, "The same name overwrites");
+    const std::vector<std::string> names = configPresets();
+    constexpr float rowHeight = 52;
+    constexpr float rowStep = 60;
+    const float rowHeightScaled = rowHeight * scale;
+    const float rowStepScaled = rowStep * scale;
+    beginScroll(presetScroll, top, bottom);
+    for (std::size_t index = 0; index < names.size(); ++index) {
+        const float y = std::floor(top.y + static_cast<float>(index) * rowStepScaled - presetScroll.shown);
+        if (y + rowStepScaled <= top.y || y >= bottom.y) continue;
+        const float buttonY = y + (rowHeightScaled - 34 * scale) / 2;
+        const float right = to.x - 10 * scale;
+        const float loadX = right - 152 * scale;
+        ImGui::PushID(static_cast<int>(index));
+        list->AddRectFilled({from.x, y}, {to.x, y + rowHeightScaled}, tint(raised, 1), 8 * scale);
+        write(list, medium, 16, {from.x + 16 * scale, y + (rowHeightScaled - measure(medium, 16, "Ag").y) / 2}, ink, names[index], loadX - from.x - 28 * scale);
+        if (button(list, "load", "Load", {loadX, buttonY}, {loadX + 72 * scale, buttonY + 34 * scale})) {
+            if (loadPreset(names[index])) drafted = nullptr;
+        }
+        if (button(list, "delete", "Delete", {right - 72 * scale, buttonY}, {right, buttonY + 34 * scale})) deletePreset(names[index]);
+        ImGui::PopID();
+    }
+    if (names.empty()) write(list, medium, 15, top + ImVec2{0, 12 * scale}, quiet, "No presets yet");
+    endScroll(list, presetScroll, top, bottom, static_cast<float>(names.size()) * rowStepScaled + 12 * scale);
 }
 struct Location {
     int id = 0;
@@ -574,10 +657,7 @@ void toggleStructure(int id) {
     }
 }
 void structurePanel(ImDrawList* list, ImVec2 screen) {
-    constexpr ImU32 overworldColor = IM_COL32(126, 194, 156, 255);
-    constexpr ImU32 netherColor = IM_COL32(224, 130, 108, 255);
-    constexpr ImU32 endColor = IM_COL32(168, 146, 209, 255);
-    constexpr float dotX = 40;
+    constexpr float iconX = 40;
     constexpr float nameX = 56;
     constexpr float distanceX = 300;
     constexpr float xX = 376;
@@ -621,7 +701,7 @@ void structurePanel(ImDrawList* list, ImVec2 screen) {
     if (button(list, "closeMap", "Close", at(structureWidth - 108, 16), at(structureWidth - margin, 50))) isOpen = false;
     if (failed) {
         const char* status = "Seed required";
-        const char* note = "Set a seed override in Structure Locator settings";
+        const char* note = "Set a seed override in Structure Finder settings";
         if (lookup.status == "timeout") {
             status = "Search timed out";
             note = "Refresh to try again";
@@ -675,9 +755,8 @@ void structurePanel(ImDrawList* list, ImVec2 screen) {
         const bool end = row.end;
         const int nativeDimension = end ? 2 : nether ? 1 : 0;
         const bool sameDimension = structureDimension == nativeDimension;
-        const auto color = nether ? netherColor : end ? endColor : overworldColor;
         list->AddRectFilled(at(margin, y), at(structureWidth - margin, y + structureRowHeight), tint(raised, 1), 8 * scale);
-        list->AddCircleFilled(at(dotX, y + structureRowHeight / 2), 4 * scale, color);
+        structureIcon(list, row.id, at(iconX, y + structureRowHeight / 2), 20 * scale, structureColor(row.id));
         write(list, medium, 16, at(nameX, centerY(y, structureRowHeight, medium, 16)), ink, row.name);
         write(list, medium, 15, at(dimensionX, centerY(y, structureRowHeight, medium, 15)), quiet, nether ? "Nether" : end ? "The End" : "Overworld");
         const ImVec2 toggleAt = at(structureWidth - margin - 36, y + (structureRowHeight - 20) / 2);
@@ -700,7 +779,7 @@ void structurePanel(ImDrawList* list, ImVec2 screen) {
     endScroll(list, panelScroll, from, to, static_cast<float>(rows.size()) * structureRow * scale);
 }
 void menu(ImDrawList* list, ImVec2 screen) {
-    static constexpr std::array<const char*, 5> names = {"All mods", "Performance", "HUD", "Visual", "Gameplay"};
+    static constexpr std::array<const char*, 6> names = {"All mods", "Performance", "HUD", "Visual", "Gameplay", "Exploits"};
     const float rise = (1 - fade) * 8 * scale;
     const ImVec2 from{std::floor((screen.x - menuWidth * scale) / 2), std::floor((screen.y - menuHeight * scale) / 2 + rise)};
     const ImVec2 to{from.x + menuWidth * scale, from.y + menuHeight * scale};
@@ -722,6 +801,7 @@ void menu(ImDrawList* list, ImVec2 screen) {
         if (area("category", row, end)) {
             category = index - 1;
             page = nullptr;
+            presetsOpen = false;
             search.fill(0);
             gridScroll = {};
         }
@@ -730,10 +810,19 @@ void menu(ImDrawList* list, ImVec2 screen) {
         if (lift > 0.01f) list->AddRectFilled(row, end, tint(raised, lift), 8 * scale);
         write(list, medium, 15, {row.x + 12 * scale, row.y + 8 * scale}, blend(quiet, ink, lift), names[static_cast<std::size_t>(index)]);
     }
-    if (button(list, "layout", "Edit HUD layout", {from.x + 12 * scale, to.y - 92 * scale}, {content - 12 * scale, to.y - 58 * scale})) editing = true;
+    if (button(list, "presets", "Config presets", {from.x + 12 * scale, to.y - 134 * scale}, {content - 12 * scale, to.y - 100 * scale})) {
+        presetsOpen = true;
+        page = nullptr;
+        presetScroll = {};
+    }
+    if (button(list, "layout", "Edit HUD layout", {from.x + 12 * scale, to.y - 92 * scale}, {content - 12 * scale, to.y - 58 * scale})) {
+        editing = true;
+        presetsOpen = false;
+    }
     write(list, medium, 15, {from.x + 24 * scale, to.y - 38 * scale}, quiet, "Menu");
     keyButton(list, "menukey", menuKey(), {content - 104 * scale, to.y - 46 * scale}, {content - 12 * scale, to.y - 12 * scale});
     if (page) settingsPage(list, *page, left, right);
+    else if (presetsOpen) presetsPage(list, left, right);
     else grid(list, left, right);
 }
 }
@@ -745,7 +834,7 @@ std::vector<NearbyStructure> nearbyStructures() {
     const bool minor = entry.flag("minor");
     for (const Location& row : lookup.rows) {
         if (!row.found || (!minor && row.id >= minorFirst) || !entry.flag(structureSetting(row.id))) continue;
-        list.push_back({row.name, locationDistance(row)});
+        list.push_back({row.id, row.name, locationDistance(row)});
     }
     std::ranges::sort(list, {}, &NearbyStructure::distance);
     if (list.size() > 5) list.resize(5);
@@ -774,9 +863,12 @@ void render() {
         capture = nullptr;
         capturing = false;
         page = nullptr;
+        presetsOpen = false;
         drafted = nullptr;
         search.fill(0);
+        presetName.fill(0);
         gridScroll = {};
+        presetScroll = {};
         hud::drop();
         game::setMenuOpen(wanted);
         if (wanted && mapOpen) {

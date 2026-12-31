@@ -83,8 +83,8 @@ Modules build() {
     add({.id = Id::GameCoordinates, .key = "game_coordinates", .name = "Game Coordinates", .description = "Moves or hides the game's own coordinates", .settings = {toggle("hidden", "Hide it", "", false)}, .surface = Surface::Native, .x = 0.012f, .y = 0.15f});
     add({.id = Id::GuiScale, .key = "gui_scale", .name = "GUI Scale", .description = "Finer interface sizes than the game has", .settings = {slider("scale", "Scale", "", 3, 1, 8, "x")}});
     add({.id = Id::ShulkerPreview, .key = "shulker_preview", .name = "Shulker Preview", .description = "Shows what is inside when you point at one", .enabled = true});
-    add({.id = Id::Fullbright, .key = "fullbright", .name = "Fullbright", .description = "See clearly in caves and at night", .category = Category::Visual, .bindable = true, .settings = {slider("gamma", "Brightness", "", 12, 1, 25, "x")}});
-    add({.id = Id::XRay, .key = "xray", .name = "XRay", .description = "Shows only ores", .category = Category::Visual, .bind = 'X', .bindable = true, .settings = {toggle("ores", "Ores", "", true), toggle("storage", "Chests and spawners", "", true), toggle("lava", "Lava", "", true)}});
+    add({.id = Id::Fullbright, .key = "fullbright", .name = "Fullbright", .description = "See clearly in caves and at night", .category = Category::Exploits, .bindable = true, .settings = {slider("gamma", "Brightness", "", 12, 1, 25, "x")}});
+    add({.id = Id::XRay, .key = "xray", .name = "XRay", .description = "Shows only ores", .category = Category::Exploits, .bind = 'X', .bindable = true, .settings = {toggle("ores", "Ores", "", true), toggle("storage", "Chests and spawners", "", true), toggle("lava", "Lava", "", true)}});
     add({.id = Id::Freelook, .key = "freelook", .name = "Freelook", .description = "Look around without turning", .category = Category::Visual, .enabled = true, .bind = VK_LMENU, .bindable = true, .holds = true});
     add({.id = Id::Zoom, .key = "zoom", .name = "Zoom", .description = "Zoom in, scroll to adjust", .category = Category::Visual, .enabled = true, .bind = 'C', .bindable = true, .holds = true,
          .settings = {slider("strength", "Strength", "", 4, 2, 20, "x"), toggle("smooth", "Smooth zoom", "Glides in and out", true), toggle("steady", "Steady aim", "Lowers sensitivity while zoomed", true), toggle("cinematic", "Cinematic", "Smooths the camera while zoomed", false)}});
@@ -111,7 +111,15 @@ Modules build() {
     add({.id = Id::Glass, .key = "connected_glass", .name = "Connected Glass", .description = "Borderless glass textures. Applies next launch", .category = Category::Visual});
     add({.id = Id::LiquidTints, .key = "liquid_tints", .name = "Liquid Tints", .description = "Removes water and lava fog, tint and distortion. Applies next launch", .category = Category::Visual, .enabled = true,
          .settings = {toggle("water", "Water", "Clears fog, tint and distortion under water", true), toggle("lava", "Lava", "Clears fog, tint and distortion in lava", true)}});
-    add({.id = Id::Chunkbase, .key = "chunkbase", .name = "Structure Locator", .description = "Live nearby structures and portal coordinates", .category = Category::Gameplay, .bind = VK_F9, .bindable = true, .triggers = true, .settings = chunkbaseSettings(), .surface = Surface::Overlay, .x = 0.012f, .y = 0.72f});
+    add({.id = Id::MilkBucket, .key = "no_darkness", .name = "Milk Bucket", .description = "Clears selected effects on your client", .category = Category::Exploits, .bindable = true, .settings = {toggle("darkness", "Darkness", "", true), toggle("nausea", "Nausea", "", true), toggle("blindness", "Blindness", "", true)}});
+    add({.id = Id::AutoTotem, .key = "auto_totem", .name = "Auto Totem", .description = "Equips inventory totems. Requires Ferrum Helpers and cheats", .category = Category::Exploits, .bindable = true});
+    add({.id = Id::InstantPortal, .key = "instant_portal", .name = "Instant Portal", .description = "Briefly uses Creative for instant Nether travel", .category = Category::Exploits, .bindable = true});
+    add({.id = Id::GiveXP, .key = "give_xp", .name = "Give XP", .description = "Adds levels in your world with cheats enabled", .category = Category::Exploits, .bindable = true, .settings = {slider("levels", "Levels to Give:", "", 10, 1, 1000, "")}});
+    add({.id = Id::Trajectories, .key = "trajectories", .name = "Trajectories", .description = "Predicts projectile paths and landing points", .category = Category::Exploits, .bindable = true, .settings = {color("arc", "Arc Color", 0x54DEFF), color("hit", "Hit Color", 0xFF7043), slider("width", "Width", "", 2, 1, 8, "")}});
+    add({.id = Id::DynamicLighting, .key = "dynamic_lighting", .name = "Dynamic Lighting", .description = "Lights nearby surfaces while holding a light source", .category = Category::Visual, .bindable = true});
+    add({.id = Id::Freecam, .key = "freecam", .name = "Freecam", .description = "Moves the camera off your body. WASD to fly, Space up, Shift down", .category = Category::Exploits, .bind = 'G', .bindable = true,
+         .settings = {slider("speed", "Speed", "Blocks per second", 12, 2, 50, " blocks/s")}});
+    add({.id = Id::Chunkbase, .key = "chunkbase", .name = "Structure Finder", .description = "Live nearby structures and portal coordinates", .category = Category::Exploits, .bind = VK_F9, .bindable = true, .triggers = true, .settings = chunkbaseSettings(), .surface = Surface::Overlay, .x = 0.012f, .y = 0.72f});
     add({.id = Id::CopyCoordinates, .key = "copy_coordinates", .name = "Copy Coordinates", .description = "Copy block coordinates to the clipboard", .category = Category::Gameplay, .bind = VK_F6, .bindable = true, .triggers = true});
     add({.id = Id::Waypoints, .key = "waypoints", .name = "Waypoints", .description = "Mark this session. Press again nearby to remove", .bind = VK_F7, .bindable = true, .triggers = true, .settings = {toggle("death", "Automatic death waypoint", "Keep the latest death in each dimension", true)}, .surface = Surface::Overlay, .x = 0.02f, .y = 0.32f});
     add({.id = Id::TntTimer, .key = "tnt_timer", .name = "TNT Timer", .description = "Remaining fuse and distance for nearby TNT", .surface = Surface::Overlay, .x = 0.45f, .y = 0.25f});
@@ -122,6 +130,86 @@ float parse(const std::string& text, float fallback) {
     float value = fallback;
     std::from_chars(text.data(), text.data() + text.size(), value);
     return value;
+}
+std::string encodeName(const std::string& name) {
+    static constexpr char digits[] = "0123456789abcdef";
+    std::string encoded;
+    for (const unsigned char value : name) {
+        encoded.push_back(digits[value >> 4]);
+        encoded.push_back(digits[value & 15]);
+    }
+    return encoded;
+}
+int decodeDigit(char value) {
+    if (value >= '0' && value <= '9') return value - '0';
+    if (value >= 'a' && value <= 'f') return value - 'a' + 10;
+    return -1;
+}
+bool decodeName(const std::string& encoded, std::string& name) {
+    if (encoded.empty() || encoded.size() % 2 != 0) return false;
+    std::string decoded;
+    for (std::size_t index = 0; index < encoded.size(); index += 2) {
+        const int high = decodeDigit(encoded[index]);
+        const int low = decodeDigit(encoded[index + 1]);
+        if (high < 0 || low < 0) return false;
+        decoded.push_back(static_cast<char>(high << 4 | low));
+    }
+    name = std::move(decoded);
+    return true;
+}
+std::filesystem::path presetFolder() {
+    return clientFolder() / "presets";
+}
+std::filesystem::path presetFile(const std::string& name, const char* extension) {
+    return presetFolder() / (encodeName(name) + extension);
+}
+std::string serializeConfig(bool favorites) {
+    std::string text = std::format("menu_key={}\n", menu);
+    for (const Module& entry : modules()) {
+        text += std::format("{0}.enabled={1}\n{0}.key={2}\n", entry.key, entry.enabled ? 1 : 0, entry.bind);
+        if (favorites) text += std::format("{}.favorite={}\n", entry.key, entry.favorite ? 1 : 0);
+        if (entry.surface != Surface::None) text += std::format("{0}.x={1}\n{0}.y={2}\n", entry.key, entry.x, entry.y);
+        for (const Setting& setting : entry.settings) {
+            if (setting.kind == Kind::Text) text += std::format("{}.{}={}\n", entry.key, setting.id, setting.text);
+            else text += std::format("{}.{}={}\n", entry.key, setting.id, setting.value);
+        }
+    }
+    return text;
+}
+void applyValues(const std::unordered_map<std::string, std::string>& values, bool restores) {
+    const auto read = [&](const std::string& key, float fallback) { return values.contains(key) ? parse(values.at(key), fallback) : fallback; };
+    menu = static_cast<int>(read("menu_key", static_cast<float>(menu)));
+    for (Module& entry : modules()) {
+        entry.enabled = read(entry.key + ".enabled", entry.enabled ? 1.0f : 0.0f) > 0.5f;
+        entry.favorite = read(entry.key + ".favorite", entry.favorite ? 1.0f : 0.0f) > 0.5f;
+        entry.bind = static_cast<int>(read(entry.key + ".key", static_cast<float>(entry.bind)));
+        entry.x = std::clamp(read(entry.key + ".x", entry.x), 0.0f, 1.0f);
+        entry.y = std::clamp(read(entry.key + ".y", entry.y), 0.0f, 1.0f);
+        for (Setting& setting : entry.settings) {
+            const std::string key = entry.key + "." + setting.id;
+            if (setting.kind == Kind::Text) {
+                if (values.contains(key)) setText(setting, values.at(key));
+            } else {
+                setting.value = std::clamp(read(key, setting.value), setting.minimum, setting.maximum);
+            }
+        }
+    }
+    if (!restores) return;
+    for (const auto& [key, value] : values) {
+        if (!key.starts_with("restore.")) continue;
+        const std::size_t split = value.find(',');
+        if (split != std::string::npos) saved.push_back({key.substr(8), parse(value.substr(0, split), 0), parse(value.substr(split + 1), 0), false});
+    }
+}
+void writeConfig() {
+    const std::filesystem::path pending = configFile.wstring() + L".new";
+    std::ofstream output(pending, std::ios::trunc);
+    std::error_code error;
+    output << "# Ferrum Client Copyright © 2027 TeutonicTerror (teutonicterror.pages.dev/)\n";
+    output << serializeConfig(true);
+    for (const Restore& entry : saved) output << std::format("restore.{}={},{}\n", entry.option, entry.original, entry.applied);
+    output.close();
+    if (output) std::filesystem::rename(pending, configFile, error);
 }
 }
 std::string structureSetting(int id) {
@@ -171,45 +259,67 @@ void loadConfig(const std::filesystem::path& file) {
     configFile = file;
     while (std::getline(input, line)) {
         const std::size_t split = line.find('=');
-        if (split != std::string::npos && line[0] != '#') values[line.substr(0, split)] = line.substr(split + 1);
+        if (split != std::string::npos && !line.empty() && line[0] != '#') values[line.substr(0, split)] = line.substr(split + 1);
     }
-    const auto read = [&](const std::string& key, float fallback) { return values.contains(key) ? parse(values[key], fallback) : fallback; };
-    menu = static_cast<int>(read("menu_key", static_cast<float>(menu)));
-    for (Module& entry : modules()) {
-        entry.enabled = read(entry.key + ".enabled", entry.enabled) > 0.5f;
-        entry.bind = static_cast<int>(read(entry.key + ".key", static_cast<float>(entry.bind)));
-        entry.x = std::clamp(read(entry.key + ".x", entry.x), 0.0f, 1.0f);
-        entry.y = std::clamp(read(entry.key + ".y", entry.y), 0.0f, 1.0f);
-        for (Setting& setting : entry.settings) {
-            const std::string key = entry.key + "." + setting.id;
-            if (setting.kind != Kind::Text) setting.value = std::clamp(read(key, setting.value), setting.minimum, setting.maximum);
-            else if (values.contains(key)) setting.text = values[key];
-        }
-    }
-    for (const auto& [key, value] : values) {
-        if (!key.starts_with("restore.")) continue;
-        const std::size_t split = value.find(',');
-        if (split != std::string::npos) saved.push_back({key.substr(8), parse(value.substr(0, split), 0), parse(value.substr(split + 1), 0), false});
-    }
+    applyValues(values, true);
 }
 void saveConfig() {
     const std::scoped_lock lock(guard);
-    const std::filesystem::path pending = configFile.wstring() + L".new";
-    std::ofstream output(pending, std::ios::trunc);
+    writeConfig();
+}
+std::vector<std::string> configPresets() {
+    std::vector<std::string> names;
     std::error_code error;
-    output << "# Ferrum Client Copyright © 2027 TeutonicTerror (teutonicterror.pages.dev/)\n";
-    output << std::format("menu_key={}\n", menu);
-    for (const Module& entry : modules()) {
-        output << std::format("{0}.enabled={1}\n{0}.key={2}\n", entry.key, entry.enabled ? 1 : 0, entry.bind);
-        if (entry.surface != Surface::None) output << std::format("{0}.x={1}\n{0}.y={2}\n", entry.key, entry.x, entry.y);
-        for (const Setting& setting : entry.settings) {
-            if (setting.kind == Kind::Text) output << std::format("{}.{}={}\n", entry.key, setting.id, setting.text);
-            else output << std::format("{}.{}={}\n", entry.key, setting.id, setting.value);
-        }
+    const auto folder = presetFolder();
+    if (!std::filesystem::is_directory(folder, error)) return names;
+    for (const auto& entry : std::filesystem::directory_iterator(folder, error)) {
+        if (error) break;
+        std::error_code fileError;
+        if (!entry.is_regular_file(fileError) || entry.path().extension() != ".conf") continue;
+        std::string name;
+        if (decodeName(entry.path().stem().string(), name)) names.push_back(std::move(name));
     }
-    for (const Restore& entry : saved) output << std::format("restore.{}={},{}\n", entry.option, entry.original, entry.applied);
+    std::sort(names.begin(), names.end());
+    return names;
+}
+bool savePreset(const std::string& name) {
+    if (name.empty()) return false;
+    const std::scoped_lock lock(guard);
+    const auto folder = presetFolder();
+    std::error_code error;
+    std::filesystem::create_directories(folder, error);
+    if (error) return false;
+    const auto pending = presetFile(name, ".tmp");
+    const auto target = presetFile(name, ".conf");
+    std::ofstream output(pending, std::ios::trunc);
+    output << "# Ferrum Client Copyright © 2027 TeutonicTerror (teutonicterror.pages.dev/)\n" << serializeConfig(false);
     output.close();
-    if (output) std::filesystem::rename(pending, configFile, error);
+    if (!output) return false;
+    std::filesystem::copy_file(pending, target, std::filesystem::copy_options::overwrite_existing, error);
+    std::error_code ignored;
+    std::filesystem::remove(pending, ignored);
+    return !error;
+}
+bool loadPreset(const std::string& name) {
+    if (name.empty()) return false;
+    const std::scoped_lock lock(guard);
+    std::ifstream input(presetFile(name, ".conf"));
+    if (!input) return false;
+    std::unordered_map<std::string, std::string> values;
+    std::string line;
+    while (std::getline(input, line)) {
+        const std::size_t split = line.find('=');
+        if (split != std::string::npos && !line.empty() && line[0] != '#') values[line.substr(0, split)] = line.substr(split + 1);
+    }
+    applyValues(values, false);
+    writeConfig();
+    return true;
+}
+bool deletePreset(const std::string& name) {
+    if (name.empty()) return false;
+    const std::scoped_lock lock(guard);
+    std::error_code error;
+    return std::filesystem::remove(presetFile(name, ".conf"), error) && !error;
 }
 void resetModule(Module& entry) {
     const Modules fresh = build();

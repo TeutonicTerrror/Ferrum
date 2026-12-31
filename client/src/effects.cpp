@@ -11,6 +11,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstring>
 #include <format>
 #include <mutex>
 #include <set>
@@ -40,6 +41,9 @@ constexpr std::uint32_t inputType = 0x018B1887;
 constexpr std::uint32_t runtimeType = 0xFC0DBBB5;
 constexpr std::uint32_t actorType = 0x4F6BA419;
 constexpr std::uint32_t droppedItem = 64;
+constexpr std::uint32_t mobEffectsType = 0xE6A1B550;
+constexpr std::uint32_t darknessEffect = 30;
+constexpr std::size_t effectMinimum = 0x80;
 
 void (*begin)(void*, int, int, int, bool) = nullptr;
 void (*vertex)(void*, float, float, float) = nullptr;
@@ -72,6 +76,7 @@ std::uint64_t lastTarget = 0;
 ULONGLONG lastAttack = 0;
 bool awaitingHit = false;
 Fight current;
+std::atomic<int> requestedLevels = 0;
 std::atomic<bool> hotkey = false;
 std::atomic<bool> killed = false;
 float originalScale = 0;
@@ -80,6 +85,58 @@ float appliedScale = 0;
 Color unpack(float packed, float alpha) {
     const int value = static_cast<int>(packed);
     return {static_cast<float>(value >> 16 & 0xFF) / 255.0f, static_cast<float>(value >> 8 & 0xFF) / 255.0f, static_cast<float>(value & 0xFF) / 255.0f, alpha};
+}
+bool validEffect(std::byte* entry) {
+    const auto id = at<std::uint32_t>(entry, 0);
+    if (id == 0 || id > 64) return false;
+    const int duration = at<int>(entry, 4);
+    if (duration < -20 || duration > 100000000) return false;
+    const int amplifier = at<int>(entry, 0x20);
+    if (amplifier < 0 || amplifier > 255) return false;
+    for (std::size_t offset = 0x40; offset <= 0x44; ++offset) {
+        if (at<std::uint8_t>(entry, offset) > 1) return false;
+    }
+    auto* first = at<std::byte*>(entry, 0x28);
+    auto* last = at<std::byte*>(entry, 0x30);
+    auto* limit = at<std::byte*>(entry, 0x38);
+    if (first || last || limit) {
+        const auto start = reinterpret_cast<std::uintptr_t>(first);
+        const auto end = reinterpret_cast<std::uintptr_t>(last);
+        const auto capacity = reinterpret_cast<std::uintptr_t>(limit);
+        if (start > end || end > capacity || end - start > (1 << 20)) return false;
+    }
+    return true;
+}
+void clearEffects() {
+    if (!module(Id::MilkBucket).enabled) return;
+    auto* self = world::player();
+    if (!self) return;
+    auto* component = world::component(self, mobEffectsType, 0x18);
+    if (!component) return;
+    auto* first = at<std::byte*>(component, 0);
+    auto* last = at<std::byte*>(component, 8);
+    if (!first || !last || last <= first) return;
+    const std::size_t bytes = static_cast<std::size_t>(last - first);
+    if (bytes < effectMinimum || bytes > 0x4000 || !memory::readable(first, bytes)) return;
+    std::size_t stride = 0;
+    for (std::size_t candidate = effectMinimum; candidate <= bytes; candidate += 8) {
+        if (bytes % candidate) continue;
+        bool valid = true;
+        for (std::size_t offset = 0; offset < bytes; offset += candidate) {
+            if (!validEffect(first + offset)) { valid = false; break; }
+        }
+        if (valid) { stride = candidate; break; }
+    }
+    if (!stride) return;
+    for (std::size_t offset = 0; offset < static_cast<std::size_t>(last - first);) {
+        auto* entry = first + offset;
+        const auto id = at<std::uint32_t>(entry, 0);
+        const auto& milk = module(Id::MilkBucket);
+        if (!((id == darknessEffect && milk.flag("darkness")) || (id == 9 && milk.flag("nausea")) || (id == 15 && milk.flag("blindness")))) { offset += stride; continue; }
+        last -= stride;
+        if (last != entry) std::memcpy(entry, last, stride);
+    }
+    at<std::byte*>(component, 8) = last;
 }
 void* material(Shared& slot, std::string name) {
     if (slot.object || !materials) return slot.object;
@@ -136,6 +193,152 @@ private:
     Vector origin;
     bool usable = false;
 };
+Vector operator+(Vector a, Vector b) {
+    return {a.x + b.x, a.y + b.y, a.z + b.z};
+}
+Vector operator*(Vector a, float scale) {
+    return {a.x * scale, a.y * scale, a.z * scale};
+}
+Block cell(Vector p) {
+    return {static_cast<int>(std::floor(p.x)), static_cast<int>(std::floor(p.y)), static_cast<int>(std::floor(p.z))};
+}
+bool solid(std::byte* region, Block place) {
+    auto* block = callVirtual<std::byte*>(region, 2, &place);
+    auto* type = block ? at<std::byte*>(block, 0x68) : nullptr;
+    if (!type) return false;
+    const auto name = native::view(at<Text>(type, 0x98));
+    return !name.empty() && name != "air" && name != "water" && name != "flowing_water" && name != "lava" && name != "flowing_lava" && name != "tallgrass" && name != "short_grass" && !name.ends_with("torch");
+}
+float crossing(float p, float speed, int coord) {
+    return speed == 0 ? 2.f : (static_cast<float>(coord + (speed > 0)) - p) / speed;
+}
+bool impact(std::byte* region, Vector p, Vector velocity, Vector& end) {
+    Block b = cell(p);
+    for (int step = 0; step < 16; ++step) {
+        const float x = crossing(p.x, velocity.x, b.x);
+        const float y = crossing(p.y, velocity.y, b.y);
+        const float z = crossing(p.z, velocity.z, b.z);
+        const float t = std::min({x, y, z});
+        if (t > 1) return false;
+        if (t == x) b.x += velocity.x > 0 ? 1 : -1;
+        if (t == y) b.y += velocity.y > 0 ? 1 : -1;
+        if (t == z) b.z += velocity.z > 0 ? 1 : -1;
+        if (solid(region, b)) {
+            end = p + velocity * t;
+            return true;
+        }
+    }
+    return false;
+}
+void trajectory(Pen& pen, std::byte* region, const world::Snapshot& state, std::string_view item) {
+    const auto& mod = module(Id::Trajectories);
+    float speed = 1.5f;
+    float gravity = 0.03f;
+    float pitch = state.pitch;
+    if (item == "bow" || item == "crossbow" || item == "trident") {
+        const float charge = state.drawn < 0 ? 1 : state.drawn;
+        speed = item == "bow" ? charge * (charge + 2) : item == "crossbow" ? 3.15f : 2.5f;
+        if (speed < 0.3f) return;
+        gravity = 0.05f;
+    } else if (item == "splash_potion" || item == "lingering_potion" || item == "experience_bottle") {
+        speed = item == "experience_bottle" ? 0.7f : 0.5f;
+        gravity = item == "experience_bottle" ? 0.07f : 0.05f;
+        pitch -= 20;
+    } else if (item != "ender_pearl" && item != "snowball" && item != "egg") return;
+    const float yaw = state.yaw * 0.017453293f;
+    pitch *= 0.017453293f;
+    const Vector right{std::cos(yaw), 0, std::sin(yaw)};
+    const Vector forward{-right.z, 0, right.x};
+    Vector velocity = forward * (speed * std::cos(pitch)) + Vector{0, -speed * std::sin(pitch), 0};
+    Vector p = state.position + Vector{0, -0.1f, 0};
+    const float width = mod.number("width") * 0.005f;
+    const Vector side = right * width;
+    pen.start(quadList, 160 * 16 + 24);
+    pen.color(unpack(mod.number("arc"), 1));
+    for (int tick = 0; tick < 160 && p.y > -128; ++tick) {
+        Vector end = p + velocity;
+        const bool hit = impact(region, p, velocity, end);
+        const Vector up = forward * (-velocity.y * width / speed) + Vector{0, width * std::cos(pitch), 0};
+        for (Vector offset : {side, up}) pen.quad(p + offset, end + offset, end + offset * -1, p + offset * -1);
+        if (hit) {
+            pen.color(unpack(mod.number("hit"), 1));
+            const std::array<Vector, 3> axes{{{0.14f,0,0},{0,0.14f,0},{0,0,0.14f}}};
+            for (int i = 0; i < 3; ++i) {
+                const Vector a = axes[i], b = axes[(i + 1) % 3];
+                pen.quad(end + a, end + b, end + a * -1, end + b * -1);
+            }
+            break;
+        }
+        p = end;
+        velocity = velocity * 0.99f;
+        velocity.y -= gravity;
+    }
+    pen.finish();
+}
+void collectFaces(std::byte* region, Block origin, std::vector<Vector>& vertices) {
+    vertices.clear();
+    constexpr int radius = 6;
+    constexpr int span = radius * 2 + 1;
+    constexpr int volume = span * span * span;
+    std::array<unsigned char, volume> cells{};
+    std::array<Block, volume> queue{};
+    queue[0] = origin;
+    cells[volume / 2] = 1;
+    int count = 1;
+    constexpr std::array<Vector, 3> axes{{{1,0,0},{0,1,0},{0,0,1}}};
+    for (int index = 0; index < count; ++index) {
+        const auto b = queue[index];
+        const Vector center{b.x + .5f, b.y + .5f, b.z + .5f};
+        for (int i = 0; i < 3; ++i) {
+            for (float sign : {-1.f, 1.f}) {
+                const Vector normal = axes[i] * sign;
+                const auto next = cell(center + normal);
+                const int x = next.x - origin.x, y = next.y - origin.y, z = next.z - origin.z;
+                if (x*x + y*y + z*z > radius*radius) continue;
+                auto& status = cells[volume / 2 + x + span * (y + span * z)];
+                if (!status) {
+                    status = solid(region, next) ? 2 : 1;
+                    if (status == 1) queue[count++] = next;
+                }
+                if (status != 2) continue;
+                const Vector face = center + normal * .497f;
+                const Vector a = axes[(i+1)%3] * .5f, c = axes[(i+2)%3] * .5f;
+                const Vector edge = a * sign;
+                for (float winding : {1.f, -1.f}) {
+                    const Vector u = edge * winding;
+                    vertices.push_back(face + u + c);
+                    vertices.push_back(face + u * -1 + c);
+                    vertices.push_back(face + u * -1 + c * -1);
+                    vertices.push_back(face + u + c * -1);
+                }
+            }
+        }
+    }
+}
+void lighting(Pen& pen, std::byte* region, Vector eye, std::string_view item) {
+    if (!item.ends_with("torch") && !item.ends_with("lantern") && item != "glowstone" && item != "lava_bucket" && item != "shroomlight" && item != "magma" && item != "end_rod") return;
+    static thread_local std::vector<Vector> vertices;
+    static thread_local Block previous{};
+    static thread_local ULONGLONG refresh = 0;
+    const auto now = GetTickCount64();
+    const Block origin = cell(eye);
+    if (now >= refresh || origin.x != previous.x || origin.y != previous.y || origin.z != previous.z) {
+        collectFaces(region, origin, vertices);
+        previous = origin;
+        refresh = now + 100;
+    }
+    if (vertices.empty()) return;
+    const bool blue = item.starts_with("soul_");
+    pen.start(quadList, static_cast<int>(vertices.size()));
+    for (Vector v : vertices) {
+        const Vector d = v + eye * -1;
+        const float falloff = std::max(0.f, 1 - std::sqrt(d.x*d.x + d.y*d.y + d.z*d.z) / 5.4f);
+        const float alpha = .46f * falloff * falloff;
+        pen.color(blue ? Color{.4f,.85f,1,alpha} : Color{1,.82f,.48f,alpha});
+        pen.point(v);
+    }
+    pen.finish();
+}
 void drawHitboxes(std::byte* renderer, std::byte* context) {
     const Module& entry = module(Id::Hitboxes);
     const bool eyes = entry.flag("eyes");
@@ -310,9 +513,22 @@ void hookInput(Word a, Word b, Word c, Word d, Word e, Word f, Word g, Word h, W
         if (!module(Id::AlwaysSprint).enabled || !game::playing()) return;
         if (auto* input = world::component(world::player(), inputType, 100)) at<std::uint8_t>(input, 17) |= 1;
     };
+    const auto freeze = [] {
+        const Module& entry = module(Id::Freecam);
+        if (!entry.enabled || !entry.available || !world::player()) return;
+        auto* input = world::component(world::player(), inputType, 100);
+        if (!input) return;
+        std::memset(input, 0, 4);
+        std::memset(input + 4, 0, 8);
+        std::memset(input + 16, 0, 4);
+        std::memset(input + 20, 0, 8);
+        std::memset(input + 36, 0, 8);
+    };
+    freeze();
     hold();
     originalInput(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r);
     hold();
+    freeze();
 }
 std::byte* find(std::byte* control, std::string_view name) {
     if (!control) return nullptr;
@@ -478,12 +694,13 @@ void attach() {
     vertex = reinterpret_cast<decltype(vertex)>(memory::findUnique("41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC ? 44 0F 29 4C 24 ? 44 0F 29 44 24 ? 0F 29 7C 24 ? 0F 29 74 24 ? 8B 81"));
     renderMesh = reinterpret_cast<decltype(renderMesh)>(memory::findUnique("55 41 57 41 56 41 54 56 57 53 48 81 EC ? ? ? ? 48 8D AC 24 ? ? ? ? 48 C7 85 ? ? ? ? ? ? ? ? 80 BA ? ? ? ? ? 0F 85 ? ? ? ? 4C 89 CF"));
     createPacket = reinterpret_cast<decltype(createPacket)>(memory::findUnique("56 48 83 EC ? 48 89 CE 81 FA"));
+    if (!createPacket) module(Id::AutoTotem).available = module(Id::InstantPortal).available = module(Id::GiveXP).available = false;
     makeRenderContext = reinterpret_cast<decltype(makeRenderContext)>(memory::findUnique("55 41 57 41 56 56 57 53 48 83 EC ? 48 8D 6C 24 ? 48 C7 45 ? ? ? ? ? 4C 89 C6 48 89 D7 49 89 CF"));
     renderItem = reinterpret_cast<decltype(renderItem)>(called("E8 ? ? ? ? 90 48 8D 55 ? 4C 8D 85 ? ? ? ? 48 89 F1 E8 ? ? ? ? 90 80 BF"));
     materials = memory::relative(memory::findUnique("48 8D 15 ? ? ? ? 4C 8D 45 ? E8 ? ? ? ? 90 48 8D 4D ? E8 ? ? ? ? 48 8D 0D ? ? ? ? E8 ? ? ? ? 48 8D 0D ? ? ? ? E8 ? ? ? ? E9 ? ? ? ? 48 8D 0D"), 3);
     nametagJump = memory::findUnique("74 ? 48 8B 03 48 8B 80 ? ? ? ? 48 89 D9 FF 15 ? ? ? ? 90 84 C0 75 ? 48 8B 4B");
     module(Id::OwnNametag).available = nametagJump != nullptr;
-    if (!begin || !vertex || !renderMesh || !materials) module(Id::Hitboxes).available = module(Id::ChunkBorders).available = module(Id::BlockOutline).available = false;
+    if (!begin || !vertex || !renderMesh || !materials) module(Id::DynamicLighting).available = module(Id::Trajectories).available = module(Id::Hitboxes).available = module(Id::ChunkBorders).available = module(Id::BlockOutline).available = false;
     hook("block outline", memory::findUnique("55 41 57 41 56 41 54 56 57 53 48 81 EC ? ? ? ? 48 8D AC 24 ? ? ? ? 44 0F 29 85 ? ? ? ? 0F 29 BD ? ? ? ? 0F 29 B5 ? ? ? ? 48 C7 85 ? ? ? ? ? ? ? ? 4C 89 CB 4D 89 C7"), hookOutline, originalOutline, {Id::BlockOutline});
     hook("attacks", memory::findUnique("55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC ? ? ? ? 48 8D AC 24 ? ? ? ? 0F 29 BD ? ? ? ? 0F 29 B5 ? ? ? ? 48 C7 85 ? ? ? ? ? ? ? ? 4D 89 CF 4D 89 C6 48 89 D6 48 89 CF 41 8B 80"), hookAttack, originalAttack, {Id::Combo, Id::Reach, Id::KillSound});
     hook("weather", memory::find("55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC ? ? ? ? 48 8D AC 24 ? ? ? ? 0F 29 BD ? ? ? ? 0F 29 B5 ? ? ? ? 48 C7 85 ? ? ? ? ? ? ? ? 48 89 CE 48 8B 81 ? ? ? ? 48 3B 81", false), hookWeather, originalWeather, {Id::ClearWeather});
@@ -496,6 +713,21 @@ void attach() {
 void update() {
     static bool packets = false;
     packs::attach();
+    clearEffects();
+    static std::byte* session = nullptr;
+    static int applied = 0;
+    auto* active = world::level();
+    if (active != session || !world::player()) {
+        session = active;
+        applied = 0;
+    }
+    const int helpers = (module(Id::AutoTotem).enabled ? 1 : 0) | (module(Id::InstantPortal).enabled ? 2 : 0);
+    if (helpers != applied && game::playing() && world::localWorld() && createPacket) {
+        send(std::format("/scriptevent ferrum:helpers {}", helpers));
+        applied = helpers;
+    }
+    const int levels = requestedLevels.exchange(0);
+    if (levels > 0 && module(Id::GiveXP).enabled && world::localWorld()) send(std::format("/xp {}L @s", levels));
     auto* self = world::player();
     updateScale();
     updateNametag();
@@ -535,9 +767,22 @@ void drawStacks(std::byte* context, const std::vector<Stack>& stacks) {
 void drawWorld(void* renderer, void* context) {
     if (!world::player()) return;
     const auto shown = [](Id id) { return module(id).enabled && module(id).available; };
+    if (shown(Id::Trajectories) || shown(Id::DynamicLighting)) {
+        auto* region = callVirtual<std::byte*>(world::client(), 0xC);
+        const auto item = world::heldName();
+        if (region && !item.empty()) {
+            const auto state = world::snapshot();
+            Pen pen(static_cast<std::byte*>(renderer), static_cast<std::byte*>(context), material(overlayMaterial, "selection_overlay"));
+            if (state.inside && shown(Id::DynamicLighting)) lighting(pen, region, state.position, item);
+            if (state.inside && shown(Id::Trajectories)) trajectory(pen, region, state, item);
+        }
+    }
     if (shown(Id::Hitboxes)) drawHitboxes(static_cast<std::byte*>(renderer), static_cast<std::byte*>(context));
     if (outlining.exchange(false) && shown(Id::BlockOutline)) drawOutline(static_cast<std::byte*>(renderer), static_cast<std::byte*>(context));
     if (shown(Id::ChunkBorders)) drawBorders(static_cast<std::byte*>(renderer), static_cast<std::byte*>(context));
+}
+void giveXP() {
+    requestedLevels = static_cast<int>(module(Id::GiveXP).number("levels"));
 }
 void trigger() {
     hotkey = true;

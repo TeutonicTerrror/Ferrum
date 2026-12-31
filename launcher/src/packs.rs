@@ -212,6 +212,28 @@ fn select(list: &Path, enabled: &[(&Pack, bool)]) -> Result<(), String> {
 pub fn wanted(config: &str, key: &str) -> bool {
     config.lines().find_map(|line| line.strip_prefix(key)?.strip_prefix('=')).is_none_or(|value| value.trim() != "0")
 }
+fn install_helpers(shared: &Path) -> Result<(), String> {
+    let folder = shared.join("behavior_packs/ferrum_helpers");
+    let manifest = json!({
+        "format_version": 2,
+        "header": {
+            "name": "Ferrum Helpers",
+            "description": "Auto Totem and Instant Portal for Ferrum Client",
+            "uuid": "83d9d66e-4fe3-4648-a326-c1d2f3b4439c",
+            "version": [1, 0, 0],
+            "min_engine_version": [1, 21, 100]
+        },
+        "modules": [{
+            "type": "script", "language": "javascript", "entry": "scripts/main.js",
+            "uuid": "145b7231-3b96-46b3-828f-0c61bdc50171",
+            "version": [1, 0, 0]
+        }],
+        "dependencies": [{"module_name": "@minecraft/server", "version": "2.0.0"}]
+    });
+    fs::create_dir_all(folder.join("scripts")).map_err(|error| error.to_string())?;
+    paths::write_if_changed(&folder.join("scripts/main.js"), include_bytes!("helpers.js"), 0o644)?;
+    paths::write_if_changed(&folder.join("manifest.json"), manifest.to_string().as_bytes(), 0o644)
+}
 pub fn prepare(game: &Path, version: &str) -> Result<(), String> {
     let config = fs::read_to_string(paths::client("ferrum.conf")).unwrap_or_default();
     let fog = FogChoices::read(&config);
@@ -223,6 +245,7 @@ pub fn prepare(game: &Path, version: &str) -> Result<(), String> {
     let fog_stamp = format!("{}{}", fog.stamp(), liquid.stamp());
     let choices = [(&LOW_FIRE, wanted(&config, LOW_FIRE.setting)), (&NO_FOG, fog_on), (&GLASS, config.lines().any(|line| line.trim() == "connected_glass.enabled=1")), (&LIQUID_TINTS, liquid_on)];
     let shared = paths::users().join("Shared/games/com.mojang");
+    install_helpers(&shared)?;
     fs::create_dir_all(shared.join("minecraftpe")).map_err(|error| error.to_string())?;
     fs::create_dir_all(shared.join("resource_packs")).map_err(|error| error.to_string())?;
     for (pack, enabled) in choices {

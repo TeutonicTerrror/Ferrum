@@ -124,11 +124,15 @@ std::byte* network() {
     auto* sender = instance ? at<std::byte*>(instance, 0x200) : nullptr;
     return sender ? at<std::byte*>(sender, 0x20) : nullptr;
 }
-std::string serverName() {
+std::byte* connectionInfo() {
     auto* system = network();
     auto* composite = system ? at<std::byte*>(system, 0x120) : nullptr;
     auto* connector = composite ? at<std::byte*>(composite, 0x90) : nullptr;
     auto* info = connector ? callVirtual<std::byte*>(connector, 3) : nullptr;
+    return info;
+}
+std::string serverName() {
+    auto* info = connectionInfo();
     if (!info || at<Text>(info, 0x20).length == 0) return {};
     const Text& address = at<Text>(info, at<Text>(info, 0x40).length ? 0x40 : 0x20);
     return std::string(native::view(address));
@@ -304,6 +308,14 @@ void updateSlow(std::byte* self, Snapshot& next) {
     if (module(Id::Ping).enabled) next.ping = next.server.empty() ? 0 : measurePing();
     if (module(Id::PlayerList).enabled) next.players = playerNames();
 }
+}
+std::string_view heldName() {
+    auto* item = itemOf(held());
+    return item ? itemName(item) : std::string_view{};
+}
+bool localWorld() {
+    auto* info = connectionInfo();
+    return player() && level() && info && !at<Text>(info, 0x20).length && !at<Text>(info, 0x40).length;
 }
 std::byte* game() {
     if (!platformSlot) return nullptr;

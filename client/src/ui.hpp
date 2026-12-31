@@ -3,6 +3,7 @@
 #include "modules.hpp"
 namespace ferrum::ui {
 struct NearbyStructure {
+    int id = 0;
     std::string name;
     double distance = 0;
 };
