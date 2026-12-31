@@ -56,6 +56,13 @@ struct Tweak {
     const char* option;
     float value;
 };
+struct LiquidState {
+    std::byte* view = nullptr;
+    unsigned char water = 0;
+    unsigned char liquid = 0;
+    unsigned char lava = 0;
+    bool changed = false;
+};
 constexpr std::size_t optionCount = 837;
 constexpr std::size_t optionTableStart = 4;
 constexpr std::size_t firstMouseList = 0x18;
@@ -75,6 +82,7 @@ float (*originalGamma)(void*, void*) = nullptr;
 int (*originalPerspective)(void*) = nullptr;
 bool (*originalHideHand)(void*) = nullptr;
 void (*originalRenderLevel)(void*, void*, void*) = nullptr;
+void (*originalFrame)(void*, void*, void*) = nullptr;
 void (*originalUpdatePlayer)(void*, void*, void*) = nullptr;
 void (*originalTurn)(void*, Turn&) = nullptr;
 bool (*originalMouse)(void*, void*, void*, void*) = nullptr;
@@ -109,6 +117,7 @@ double lowTimer = 0;
 double highTimer = 0;
 bool wasInWorld = false;
 bool leftoversUndone = false;
+std::byte* liquidView = nullptr;
 
 double seconds() {
     LARGE_INTEGER count{};
@@ -317,14 +326,43 @@ int hookPerspective(void* self) {
 bool hookHideHand(void* self) {
     return zoomLevel > 1.05f || originalHideHand(self);
 }
+LiquidState hideLiquid(std::byte* view) {
+    LiquidState state{.view = view};
+    const Module& entry = module(Id::LiquidTints);
+    if (!view || !entry.enabled || !entry.available) return state;
+    state.water = at<unsigned char>(view, 0x970);
+    state.liquid = at<unsigned char>(view, 0x971);
+    state.lava = at<unsigned char>(view, 0x973);
+    const bool hideWater = state.water && entry.flag("water");
+    const bool hideLava = state.lava && entry.flag("lava");
+    if (!hideWater && !hideLava) return state;
+    if (hideWater) at<unsigned char>(view, 0x970) = 0;
+    if (hideLava) at<unsigned char>(view, 0x973) = 0;
+    if (state.liquid) at<unsigned char>(view, 0x971) = (state.water && !hideWater) || (state.lava && !hideLava) ? 1 : 0;
+    state.changed = true;
+    return state;
+}
+void showLiquid(const LiquidState& state) {
+    if (!state.changed || !state.view) return;
+    at<unsigned char>(state.view, 0x970) = state.water;
+    at<unsigned char>(state.view, 0x971) = state.liquid;
+    at<unsigned char>(state.view, 0x973) = state.lava;
+}
 void hookRenderLevel(void* self, void* context, void* extra) {
-    originalRenderLevel(self, context, extra);
-    effects::drawWorld(self, context);
-    if (zoomLevel == 1.0f) return;
     auto* view = at<std::byte*>(self, 0x488);
-    if (!view) return;
+    liquidView = view;
+    const LiquidState state = hideLiquid(view);
+    originalRenderLevel(self, context, extra);
+    showLiquid(state);
+    effects::drawWorld(self, context);
+    if (zoomLevel == 1.0f || !view) return;
     at<float>(view, 0xF58) *= zoomLevel;
     at<float>(view, 0xF6C) *= zoomLevel;
+}
+void hookFrame(void* self, void* context, void* extra) {
+    const LiquidState state = inWorld() ? hideLiquid(liquidView) : LiquidState{};
+    originalFrame(self, context, extra);
+    showLiquid(state);
 }
 void hookUpdatePlayer(void* camera, void* first, void* second) {
     Quaternion& angles = at<Quaternion>(camera, 0x38);
@@ -417,7 +455,8 @@ void install() {
     attach("gamma", "48 83 EC 38 48 8B 05 ? ? ? ? 48 31 E0 48 89 44 24 ? 48 8B 01 48 8B 40 08 48 8D 54 24 ? 41 B8 32 00 00 00", hookGamma, originalGamma, {Id::Fullbright});
     attach("perspective", "48 83 EC 38 48 8B 05 ? ? ? ? 48 31 E0 48 89 44 24 ? 48 8B 01 48 8B 40 08 48 8D 54 24 ? 41 B8 03 00 00 00", hookPerspective, originalPerspective, {Id::Freelook, Id::LookBehind});
     attach("hand", "48 83 EC 38 48 8B 05 ? ? ? ? 48 31 E0 48 89 44 24 ? 48 8B 01 48 8B 40 08 48 8D 54 24 ? 41 B8 A6 01 00 00", hookHideHand, originalHideHand, {});
-    attach("world view", "55 41 57 41 56 41 54 56 57 53 48 81 EC ? ? ? ? 48 8D AC 24 ? ? ? ? 44 0F 29 9D ? ? ? ? 44 0F 29 95 ? ? ? ? 66 44 0F 7F 8D", hookRenderLevel, originalRenderLevel, {Id::Zoom});
+    attach("world view", "55 41 57 41 56 41 54 56 57 53 48 81 EC ? ? ? ? 48 8D AC 24 ? ? ? ? 44 0F 29 9D ? ? ? ? 44 0F 29 95 ? ? ? ? 66 44 0F 7F 8D", hookRenderLevel, originalRenderLevel, {Id::Zoom, Id::LiquidTints});
+    attach("frame", "55 41 57 41 56 41 54 56 57 53 48 81 EC C0 00 00 00 48 8D AC 24 80 00 00 00 48 C7 45 38 FE FF FF FF 4C 89 C3", hookFrame, originalFrame, {});
     attach("camera", "41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC ? ? ? ? 44 0F 29 94 24 ? ? ? ? 44 0F 29 8C 24 ? ? ? ? 44 0F 29 84 24 ? ? ? ? 0F 29 BC 24 ? ? ? ? 0F 29 B4 24 ? ? ? ? 4C 89 C6", hookUpdatePlayer, originalUpdatePlayer, {Id::Freelook});
     attach("turning", "55 41 57 41 56 41 54 56 57 53 48 81 EC ? ? ? ? 48 8D AC 24 ? ? ? ? 44 0F 29 55 ? 44 0F 29 4D ? 44 0F 29 45 ? 0F 29 7D ? 0F 29 75 ? 48 C7 45 ? ? ? ? ? 48 89 D7", hookTurn, originalTurn, {Id::CinematicCamera});
     attach("time", "48 63 C2 48 69 C8 ? ? ? ? 48 89 CA 48 C1 EA ? 48 C1 F9 ? 01 D1 69 C9 ? ? ? ? 29 C8 F3 0F 2A C0 F3 0F 58 C2", hookTime, originalTime, {Id::TimeChanger});

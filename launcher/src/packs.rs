@@ -17,6 +17,7 @@ struct Pack {
 const LOW_FIRE: Pack = Pack { folder: "ferrum-low-fire", name: "Ferrum Low Fire", id: "5c1b0d5e-6f0a-4d0e-9a53-2f5b8a7c1d01", module: "5c1b0d5e-6f0a-4d0e-9a53-2f5b8a7c1d02", setting: "low_fire.enabled" };
 const NO_FOG: Pack = Pack { folder: "ferrum-no-fog", name: "Ferrum No Fog", id: "5c1b0d5e-6f0a-4d0e-9a53-2f5b8a7c1d03", module: "5c1b0d5e-6f0a-4d0e-9a53-2f5b8a7c1d04", setting: "no_fog.enabled" };
 const GLASS: Pack = Pack { folder: "ferrum-glass", name: "Ferrum Connected Glass", id: "5c1b0d5e-6f0a-4d0e-9a53-2f5b8a7c1d05", module: "5c1b0d5e-6f0a-4d0e-9a53-2f5b8a7c1d06", setting: "connected_glass.enabled" };
+const LIQUID_TINTS: Pack = Pack { folder: "ferrum-liquid-tints", name: "Ferrum Liquid Tints", id: "5c1b0d5e-6f0a-4d0e-9a53-2f5b8a7c1d07", module: "5c1b0d5e-6f0a-4d0e-9a53-2f5b8a7c1d08", setting: "liquid_tints.enabled" };
 #[derive(Clone, Copy)]
 struct FogChoices {
     overworld: bool,
@@ -25,6 +26,9 @@ struct FogChoices {
     lava: bool,
 }
 impl FogChoices {
+    fn none() -> Self {
+        Self { overworld: false, nether: false, water: false, lava: false }
+    }
     fn read(config: &str) -> Self {
         Self { overworld: wanted(config, "no_fog.overworld"), nether: wanted(config, "no_fog.nether"), water: wanted(config, "no_fog.water"), lava: wanted(config, "no_fog.lava") }
     }
@@ -33,6 +37,25 @@ impl FogChoices {
     }
     fn stamp(self) -> String {
         format!("{}{}{}{}", self.overworld as u8, self.nether as u8, self.water as u8, self.lava as u8)
+    }
+}
+#[derive(Clone, Copy)]
+struct LiquidChoices {
+    water: bool,
+    lava: bool,
+}
+impl LiquidChoices {
+    fn none() -> Self {
+        Self { water: false, lava: false }
+    }
+    fn read(config: &str) -> Self {
+        Self { water: wanted(config, "liquid_tints.water"), lava: wanted(config, "liquid_tints.lava") }
+    }
+    fn active(self) -> bool {
+        self.water || self.lava
+    }
+    fn stamp(self) -> String {
+        format!("{}{}", self.water as u8, self.lava as u8)
     }
 }
 type Files = BTreeMap<String, Vec<u8>>;
@@ -114,24 +137,24 @@ fn lower(image: &[u8]) -> Option<Vec<u8>> {
 fn glass(game: &Path) -> Files {
     merged(game, "textures/blocks.brarchive").into_iter().filter(|(name, _)| name == "glass.png" || (name.starts_with("glass_") && !name.starts_with("glass_pane") && name.ends_with(".png"))).filter_map(|(name, image)| Some((format!("textures/blocks/{name}"), transform(&image, true)?))).collect()
 }
-fn clear_medium(distance: &mut serde_json::Map<String, Value>, medium: &str, fallback: &str) {
-    let color = distance.get(medium).and_then(|value| value.get("fog_color")).cloned().unwrap_or_else(|| json!(fallback));
+fn clear_medium(distance: &mut serde_json::Map<String, Value>, medium: &str, fallback: &str, neutral: bool) {
+    let color = if neutral { json!("#FFFFFF") } else { distance.get(medium).and_then(|value| value.get("fog_color")).cloned().unwrap_or_else(|| json!(fallback)) };
     distance.insert(medium.into(), json!({ "fog_start": 9999.0, "fog_end": 10000.0, "fog_color": color, "render_distance_type": "fixed" }));
 }
-fn clear(fog: &[u8], choices: FogChoices, nether: bool) -> Option<Vec<u8>> {
+fn clear(fog: &[u8], choices: FogChoices, liquid: LiquidChoices, nether: bool) -> Option<Vec<u8>> {
     let mut document: Value = serde_json::from_slice(fog).ok()?;
     let settings = document.get_mut("minecraft:fog_settings")?.as_object_mut()?;
     let distance = settings.entry("distance").or_insert_with(|| json!({})).as_object_mut()?;
     if nether && choices.nether || !nether && choices.overworld {
-        clear_medium(distance, "air", "#ABD2FF");
-        clear_medium(distance, "weather", "#ABD2FF");
+        clear_medium(distance, "air", "#ABD2FF", false);
+        clear_medium(distance, "weather", "#ABD2FF", false);
     }
-    if choices.water {
-        clear_medium(distance, "water", "#44AFF5");
+    if choices.water || liquid.water {
+        clear_medium(distance, "water", "#44AFF5", liquid.water);
     }
-    if choices.lava {
-        clear_medium(distance, "lava", "#991A00");
-        clear_medium(distance, "lava_resistance", "#991A00");
+    if choices.lava || liquid.lava {
+        clear_medium(distance, "lava", "#991A00", liquid.lava);
+        clear_medium(distance, "lava_resistance", "#991A00", liquid.lava);
     }
     serde_json::to_vec(&document).ok()
 }
@@ -143,8 +166,8 @@ fn flames(game: &Path) -> Files {
     let image = source.get("flame_atlas.png").and_then(|image| lower(image));
     image.map(|image| Files::from([("textures/flame_atlas.png".into(), image)])).unwrap_or_default()
 }
-fn fogs(game: &Path, choices: FogChoices) -> Files {
-    merged(game, "fogs.brarchive").into_iter().filter_map(|(name, fog)| Some((format!("fogs/{name}"), clear(&fog, choices, nether_fog(&name))?))).collect()
+fn fogs(game: &Path, choices: FogChoices, liquid: LiquidChoices) -> Files {
+    merged(game, "fogs.brarchive").into_iter().filter_map(|(name, fog)| Some((format!("fogs/{name}"), clear(&fog, choices, liquid, nether_fog(&name))?))).collect()
 }
 fn write(pack: &Pack, target: &Path, version: &str, stamp: &str, files: Files) -> Result<(), String> {
     let pending = target.with_file_name(format!("{}.pending", pack.folder));
@@ -192,17 +215,23 @@ pub fn wanted(config: &str, key: &str) -> bool {
 pub fn prepare(game: &Path, version: &str) -> Result<(), String> {
     let config = fs::read_to_string(paths::client("ferrum.conf")).unwrap_or_default();
     let fog = FogChoices::read(&config);
-    let choices = [(&LOW_FIRE, wanted(&config, LOW_FIRE.setting)), (&NO_FOG, wanted(&config, NO_FOG.setting) && fog.active()), (&GLASS, config.lines().any(|line| line.trim() == "connected_glass.enabled=1"))];
+    let fog_on = wanted(&config, NO_FOG.setting) && fog.active();
+    let fog = if fog_on { fog } else { FogChoices::none() };
+    let liquid = LiquidChoices::read(&config);
+    let liquid_on = wanted(&config, LIQUID_TINTS.setting) && liquid.active();
+    let liquid = if liquid_on { liquid } else { LiquidChoices::none() };
+    let fog_stamp = format!("{}{}", fog.stamp(), liquid.stamp());
+    let choices = [(&LOW_FIRE, wanted(&config, LOW_FIRE.setting)), (&NO_FOG, fog_on), (&GLASS, config.lines().any(|line| line.trim() == "connected_glass.enabled=1")), (&LIQUID_TINTS, liquid_on)];
     let shared = paths::users().join("Shared/games/com.mojang");
     fs::create_dir_all(shared.join("minecraftpe")).map_err(|error| error.to_string())?;
     fs::create_dir_all(shared.join("resource_packs")).map_err(|error| error.to_string())?;
     for (pack, enabled) in choices {
         let target = shared.join("resource_packs").join(pack.folder);
-        let stamp = if pack.id == NO_FOG.id { format!("{version}:{}", fog.stamp()) } else { version.to_string() };
+        let stamp = if pack.id == NO_FOG.id || pack.id == LIQUID_TINTS.id { format!("{version}:{fog_stamp}") } else { version.to_string() };
         if !enabled || fs::read_to_string(target.join(".ferrum-version")).is_ok_and(|text| text == stamp) {
             continue;
         }
-        let files = if pack.id == LOW_FIRE.id { flames(game) } else if pack.id == GLASS.id { glass(game) } else { fogs(game, fog) };
+        let files = if pack.id == LOW_FIRE.id { flames(game) } else if pack.id == GLASS.id { glass(game) } else { fogs(game, fog, liquid) };
         if files.is_empty() {
             return Err(format!("{} could not be made from this Minecraft version", pack.name));
         }
@@ -245,7 +274,7 @@ mod tests {
     fn clears_selected_fog_and_keeps_the_rest() {
         let fog = br##"{"minecraft:fog_settings":{"distance":{"air":{"fog_start":0.1,"fog_color":"#112233"},"water":{"fog_end":60,"fog_color":"#445566"},"lava":{"fog_end":0.64},"lava_resistance":{"fog_end":4.0}}}}"##;
         let choices = FogChoices { overworld: true, nether: true, water: false, lava: false };
-        let result: Value = serde_json::from_slice(&clear(fog, choices, false).unwrap()).unwrap();
+        let result: Value = serde_json::from_slice(&clear(fog, choices, LiquidChoices::none(), false).unwrap()).unwrap();
         let distance = &result["minecraft:fog_settings"]["distance"];
         assert_eq!(distance["air"]["fog_start"], 9999.0);
         assert_eq!(distance["air"]["fog_color"], "#112233");
@@ -253,7 +282,7 @@ mod tests {
         assert_eq!(distance["lava"]["fog_end"], 0.64);
         assert!(distance["weather"].is_object());
         let choices = FogChoices { overworld: false, nether: false, water: true, lava: true };
-        let result: Value = serde_json::from_slice(&clear(fog, choices, false).unwrap()).unwrap();
+        let result: Value = serde_json::from_slice(&clear(fog, choices, LiquidChoices::none(), false).unwrap()).unwrap();
         let distance = &result["minecraft:fog_settings"]["distance"];
         assert_eq!(distance["air"]["fog_start"], 0.1);
         assert_eq!(distance["water"]["fog_start"], 9999.0);
@@ -262,15 +291,54 @@ mod tests {
         assert_eq!(distance["lava_resistance"]["fog_start"], 9999.0);
     }
     #[test]
+    fn liquid_tints_clear_distortion_and_neutralize_color() {
+        let fog = br##"{"minecraft:fog_settings":{"distance":{"air":{"fog_start":0.1,"fog_color":"#112233"},"water":{"fog_start":0.0,"fog_end":60,"fog_color":"#44AFF5","render_distance_type":"render","transition_fog":{"fog_start":0.0,"fog_end":10.0}},"lava":{"fog_end":0.64,"fog_color":"#991A00"},"lava_resistance":{"fog_end":4.0,"fog_color":"#991A00"}}}}"##;
+        let liquid = LiquidChoices { water: true, lava: true };
+        let result: Value = serde_json::from_slice(&clear(fog, FogChoices::none(), liquid, false).unwrap()).unwrap();
+        let distance = &result["minecraft:fog_settings"]["distance"];
+        assert_eq!(distance["air"]["fog_start"], 0.1);
+        for medium in ["water", "lava", "lava_resistance"] {
+            assert_eq!(distance[medium]["fog_start"], 9999.0);
+            assert_eq!(distance[medium]["fog_end"], 10000.0);
+            assert_eq!(distance[medium]["fog_color"], "#FFFFFF");
+            assert_eq!(distance[medium]["render_distance_type"], "fixed");
+            assert!(distance[medium].get("transition_fog").is_none());
+        }
+        let liquid = LiquidChoices { water: true, lava: false };
+        let result: Value = serde_json::from_slice(&clear(fog, FogChoices::none(), liquid, false).unwrap()).unwrap();
+        let distance = &result["minecraft:fog_settings"]["distance"];
+        assert_eq!(distance["water"]["fog_color"], "#FFFFFF");
+        assert_eq!(distance["lava"]["fog_end"], 0.64);
+        assert_eq!(distance["lava"]["fog_color"], "#991A00");
+    }
+    #[test]
+    fn liquid_tints_merge_with_no_fog() {
+        let fog = br##"{"minecraft:fog_settings":{"distance":{"air":{"fog_start":0.1,"fog_color":"#112233"},"weather":{"fog_start":0.2},"water":{"fog_start":0.0,"fog_color":"#44AFF5"},"lava":{"fog_start":0.0,"fog_color":"#991A00"}}}}"##;
+        let choices = FogChoices { overworld: true, nether: false, water: true, lava: false };
+        let liquid = LiquidChoices { water: true, lava: true };
+        let result: Value = serde_json::from_slice(&clear(fog, choices, liquid, false).unwrap()).unwrap();
+        let distance = &result["minecraft:fog_settings"]["distance"];
+        assert_eq!(distance["air"]["fog_start"], 9999.0);
+        assert_eq!(distance["air"]["fog_color"], "#112233");
+        assert_eq!(distance["weather"]["fog_start"], 9999.0);
+        assert_eq!(distance["water"]["fog_color"], "#FFFFFF");
+        assert_eq!(distance["lava"]["fog_color"], "#FFFFFF");
+        let liquid = LiquidChoices::none();
+        let result: Value = serde_json::from_slice(&clear(fog, choices, liquid, false).unwrap()).unwrap();
+        let distance = &result["minecraft:fog_settings"]["distance"];
+        assert_eq!(distance["water"]["fog_color"], "#44AFF5");
+        assert_eq!(distance["lava"]["fog_start"], 0.0);
+    }
+    #[test]
     fn separates_nether_fog_from_the_rest() {
         let fog = br##"{"minecraft:fog_settings":{"distance":{"air":{"fog_start":10.0},"weather":{"fog_start":10.0},"water":{"fog_end":15.0}}}}"##;
         let choices = FogChoices { overworld: true, nether: false, water: false, lava: false };
-        let result: Value = serde_json::from_slice(&clear(fog, choices, true).unwrap()).unwrap();
+        let result: Value = serde_json::from_slice(&clear(fog, choices, LiquidChoices::none(), true).unwrap()).unwrap();
         let distance = &result["minecraft:fog_settings"]["distance"];
         assert_eq!(distance["air"]["fog_start"], 10.0);
         assert_eq!(distance["weather"]["fog_start"], 10.0);
         let choices = FogChoices { overworld: false, nether: true, water: false, lava: false };
-        let result: Value = serde_json::from_slice(&clear(fog, choices, true).unwrap()).unwrap();
+        let result: Value = serde_json::from_slice(&clear(fog, choices, LiquidChoices::none(), true).unwrap()).unwrap();
         let distance = &result["minecraft:fog_settings"]["distance"];
         assert_eq!(distance["air"]["fog_start"], 9999.0);
         assert!(nether_fog("hell_fog_setting.json"));
@@ -288,6 +356,19 @@ mod tests {
         assert_eq!(fog.stamp(), "1100");
         let fog = FogChoices::read("no_fog.overworld=0\nno_fog.nether=0\nno_fog.water=0\nno_fog.lava=0\n");
         assert!(!fog.active());
+    }
+    #[test]
+    fn liquid_tints_settings_default_to_on_and_parse() {
+        let liquid = LiquidChoices::read("");
+        assert!(liquid.water && liquid.lava);
+        assert!(liquid.active());
+        let liquid = LiquidChoices::read("liquid_tints.water=0\n");
+        assert!(!liquid.water && liquid.lava);
+        assert!(liquid.active());
+        assert_eq!(liquid.stamp(), "01");
+        let liquid = LiquidChoices::read("liquid_tints.water=0\nliquid_tints.lava=0\n");
+        assert!(!liquid.active());
+        assert_eq!(liquid.stamp(), "00");
     }
     #[test]
     fn moves_every_flame_frame_down() {
@@ -315,5 +396,9 @@ mod tests {
         assert!(!wanted("no_fog.enabled=0\n", NO_FOG.setting));
         assert!(wanted("", "no_fog.water"));
         assert!(!wanted("no_fog.water=0\n", "no_fog.water"));
+        assert!(wanted("", LIQUID_TINTS.setting));
+        assert!(!wanted("liquid_tints.enabled=0\n", LIQUID_TINTS.setting));
+        assert!(wanted("", "liquid_tints.water"));
+        assert!(!wanted("liquid_tints.water=0\n", "liquid_tints.water"));
     }
 }
