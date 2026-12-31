@@ -91,6 +91,90 @@ std::byte* itemOf(std::byte* stack) {
 std::string_view itemName(std::byte* item) {
     return native::view(at<Text>(item, 0xD8));
 }
+constexpr std::uint32_t runtimeType = 0xFC0DBBB5;
+constexpr std::uint32_t portalType = 0x94211021;
+
+std::atomic<std::uint64_t> hostRuntime = 0;
+std::atomic<bool> autoTotem = false;
+std::atomic<bool> instantPortal = false;
+std::byte* serverOffhand = nullptr;
+void* (*copyStack)(void*, void*) = nullptr;
+void (*tickPortal)(std::byte*) = nullptr;
+bool (*canTravel)(std::byte*) = nullptr;
+std::byte* portalCaller = nullptr;
+
+std::byte* serverComponent(std::byte* actor, std::uint32_t type, std::size_t size) {
+    auto* owner = at<std::byte*>(actor, 0x10);
+    if (!owner) return nullptr;
+    const auto& pools = at<List<Pool>>(owner, 0x68);
+    if (pools.size() > 32768) return nullptr;
+    const auto* pool = std::ranges::find(pools, type, &Pool::type);
+    return pool != pools.last && pool->storage ? lookup(pool->storage, at<std::uint32_t>(actor, 0x18), size) : nullptr;
+}
+bool hostPlayer(std::byte* actor) {
+    const auto expected = hostRuntime.load();
+    if (!expected || !actor || at<std::byte**>(actor, 0)[78] != serverOffhand) return false;
+    auto* runtime = serverComponent(actor, runtimeType, 8);
+    return runtime && at<std::uint64_t>(runtime, 0) == expected;
+}
+bool isTotem(std::byte* stack) {
+    auto* item = itemOf(stack);
+    if (!item) return false;
+    const auto name = itemName(item);
+    return name == "totem" || name == "totem_of_undying";
+}
+void equipTotem(std::byte* actor) {
+    auto* gear = serverComponent(actor, equipmentType, 16);
+    auto* hands = gear ? at<std::byte*>(gear, 0) : nullptr;
+    auto* supplies = at<std::byte*>(actor, 0x5F8);
+    auto* inventory = supplies ? at<std::byte*>(supplies, 0xB8) : nullptr;
+    if (!hands || !inventory || at<bool>(supplies, 0xB0)) return;
+    auto* previous = callVirtual<std::byte*>(hands, 7, 1);
+    if (!previous || isTotem(previous)) return;
+    for (int slot = 0; slot < inventorySlots; ++slot) {
+        auto* stack = callVirtual<std::byte*>(inventory, 7, slot);
+        if (!isTotem(stack) || at<std::uint8_t>(stack, 0x22) != 1) continue;
+        alignas(16) std::byte saved[0x98]{};
+        copyStack(saved, previous);
+        callVirtual<void>(actor, 78, stack);
+        if (isTotem(callVirtual<std::byte*>(hands, 7, 1))) {
+            callVirtual<void>(inventory, 12, slot, saved);
+            if (isTotem(callVirtual<std::byte*>(inventory, 7, slot))) callVirtual<void>(actor, 78, saved);
+        }
+        callVirtual<void>(saved, 0, 0);
+        return;
+    }
+}
+void playerTick(std::byte* actor) {
+    if (autoTotem && hostPlayer(actor)) equipTotem(actor);
+    tickPortal(actor);
+}
+bool travel(std::byte* actor) {
+    const bool allowed = canTravel(actor);
+    if (allowed && instantPortal && __builtin_return_address(0) == portalCaller && hostPlayer(actor)) {
+        auto* state = serverComponent(actor, portalType, 28);
+        if (state && at<int>(state, 0x10) <= 0) at<int>(state, 0x14) = at<int>(state, 0x18);
+    }
+    return allowed;
+}
+void attachHost() {
+    serverOffhand = memory::findUnique("55 56 48 81 EC E8 00 00 00 48 8D AC 24 80 00 00 00 48 C7 45 60 FE FF FF FF 48 89 CE E8 ? ? ? ? 48 8D 4D A0 B2 77 49 89 F0");
+    copyStack = reinterpret_cast<decltype(copyStack)>(memory::findUnique("56 57 48 83 EC 28 48 89 D6 48 89 CF E8 ? ? ? ? 48 8D 05 ? ? ? ? 48 89 07 48 8D 87 80 00 00 00 C7 87 80 00 00 00 00 00 00 00 C6 87 90 00 00 00 00 48 89 44 24 20 48 0F BE 8E 90 00"));
+    auto* tick = memory::findUnique("55 41 57 41 56 56 57 53 48 81 EC B8 00 00 00 48 8D AC 24 80 00 00 00 48 C7 45 30 FE FF FF FF 48 89 CE 4C 8B 41 10 8B 41 18 49 8B 50 48");
+    auto* check = memory::findUnique("48 83 EC 28 80 B9 99 02 00 00 00 74 07 31 C0 48 83 C4 28 C3 48 83 C1 08 E8 ? ? ? ? 85 C0 0F 9F C0 48 83 C4 28");
+    portalCaller = memory::findUnique("84 C0 74 41 8B 4B 14 8B 43 18 8D 51 01 89 53 14 39 C1 7C 31 89 43 14");
+    module(Id::AutoTotem).available = serverOffhand && copyStack && tick && memory::hook(tick, reinterpret_cast<void*>(playerTick), reinterpret_cast<void**>(&tickPortal));
+    module(Id::InstantPortal).available = serverOffhand && portalCaller && check && memory::hook(check, reinterpret_cast<void*>(travel), reinterpret_cast<void**>(&canTravel));
+    log::info("Auto Totem {}, Instant Portal {}", module(Id::AutoTotem).available, module(Id::InstantPortal).available);
+}
+void updateHost(std::byte* self) {
+    const auto& totem = module(Id::AutoTotem);
+    const auto& portal = module(Id::InstantPortal);
+    autoTotem = totem.enabled && totem.available;
+    instantPortal = portal.enabled && portal.available;
+    auto* runtime = self && (autoTotem || instantPortal) ? component(self, runtimeType, 8) : nullptr;
+    hostRuntime = runtime ? at<std::uint64_t>(runtime, 0) : 0;
+}
 Item describe(std::byte* stack) {
     auto* item = itemOf(stack);
     if (!item) return {};
@@ -389,6 +473,7 @@ bool grabbed() {
     return owner && at<bool>(owner, 0x200);
 }
 void attach() {
+    attachHost();
     platformSlot = memory::relative(memory::findUnique("4C 89 3D ? ? ? ? 4D 85 FF"), 3);
     damageValue = reinterpret_cast<short (*)(void*)>(memory::findUnique("56 57 48 83 EC ? 48 8B 05 ? ? ? ? 48 31 E0 48 89 44 24 ? 48 8B 41 ? 48 85 C0 74 ? 48 83 38"));
 }
@@ -396,6 +481,7 @@ void update() {
     static std::byte* session = nullptr;
     auto* active = level();
     auto* self = player();
+    updateHost(active ? self : nullptr);
     auto* state = self ? at<native::Vector*>(self, 0x248) : nullptr;
     auto* turn = self ? at<native::Flat*>(self, 0x258) : nullptr;
     const ULONGLONG now = GetTickCount64();

@@ -1,4 +1,5 @@
 // Ferrum Client Copyright © 2027 TeutonicTerror (teutonicterror.pages.dev/)
+#include "visuals.hpp"
 #include "game.hpp"
 #include "effects.hpp"
 #include "input.hpp"
@@ -512,6 +513,7 @@ void attach(const char* name, std::string_view pattern, Detour detour, Original&
 }
 }
 void install() {
+    visuals::install();
     world::attach();
     mouseDevice = memory::relative(memory::findUnique("48 8D 0D ? ? ? ? 31 D2 45 31 C0 EB"), 3);
     releaseCursor = reinterpret_cast<void (*)(void*)>(memory::findUnique("56 48 83 EC ? 48 89 CE 48 8B 01 48 8B 80 ? ? ? ? FF 15 ? ? ? ? 84 C0 74 ? 48 8B 8E ? ? ? ? 48 8B 01 48 8B 80 ? ? ? ? 48 8B 15 ? ? ? ? 48 83 C4 ? 5E 48 FF E2 48 83 C4 ? 5E C3 CC CC CC CC CC CC CC CC CC CC CC CC CC CC 56 53"));

@@ -6,7 +6,6 @@ mod download;
 mod engine;
 mod launch;
 mod metal;
-mod packs;
 mod paths;
 mod prefix;
 mod process;

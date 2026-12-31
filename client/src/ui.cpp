@@ -419,11 +419,6 @@ void settingsPage(ImDrawList* list, Module& entry, ImVec2 from, ImVec2 to) {
             saveConfig();
         }
     }
-    if (entry.id == Id::AutoTotem || entry.id == Id::InstantPortal) {
-        row("Hosted worlds", "Activate Ferrum Helpers in Behavior Packs and enable cheats", 58);
-        if (entry.id == Id::InstantPortal) row("Temporary Creative mode", "Restores your previous game mode after entering the portal", 58);
-        else row("Off-hand swap", "Moves the previous item into the totem’s inventory slot", 58);
-    }
     if (entry.id == Id::GiveXP) {
         const bool ready = entry.enabled && game::inWorld() && world::snapshot().server.empty();
         const float center = row("Give XP", ready ? "Requires cheats in your own world" : "Enable Give XP in a world you host", 58);
