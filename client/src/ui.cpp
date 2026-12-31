@@ -450,16 +450,11 @@ long long viewAxis(long long value, int from, int to) {
     return to == 1 ? floorEighth(overworld) : overworld;
 }
 double locationDistance(const Location& row) {
-    long long x = liveX;
-    long long z = liveZ;
-    if (row.nether && liveSource != "nether") {
-        x = floorEighth(x);
-        z = floorEighth(z);
-    } else if (!row.nether && !row.end && liveSource == "nether") {
-        x *= 8;
-        z *= 8;
-    }
-    return std::hypot(static_cast<double>(row.x - x), static_cast<double>(row.z - z));
+    const int from = row.end ? 2 : row.nether ? 1 : 0;
+    const int live = dimensionIndex(liveSource);
+    const long long x = viewAxis(row.x, from, live);
+    const long long z = viewAxis(row.z, from, live);
+    return std::hypot(static_cast<double>(x - liveX), static_cast<double>(z - liveZ));
 }
 double panelDistance(const Location& row) {
     const int from = row.end ? 2 : row.nether ? 1 : 0;
