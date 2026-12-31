@@ -43,7 +43,7 @@ constexpr std::uint32_t actorType = 0x4F6BA419;
 constexpr std::uint32_t droppedItem = 64;
 constexpr std::uint32_t mobEffectsType = 0xE6A1B550;
 constexpr std::uint32_t darknessEffect = 30;
-constexpr std::size_t effectMinimum = 0x80;
+void (*removeEffect)(void*, unsigned) = nullptr;
 
 void (*begin)(void*, int, int, int, bool) = nullptr;
 void (*vertex)(void*, float, float, float) = nullptr;
@@ -86,57 +86,13 @@ Color unpack(float packed, float alpha) {
     const int value = static_cast<int>(packed);
     return {static_cast<float>(value >> 16 & 0xFF) / 255.0f, static_cast<float>(value >> 8 & 0xFF) / 255.0f, static_cast<float>(value & 0xFF) / 255.0f, alpha};
 }
-bool validEffect(std::byte* entry) {
-    const auto id = at<std::uint32_t>(entry, 0);
-    if (id == 0 || id > 64) return false;
-    const int duration = at<int>(entry, 4);
-    if (duration < -20 || duration > 100000000) return false;
-    const int amplifier = at<int>(entry, 0x20);
-    if (amplifier < 0 || amplifier > 255) return false;
-    for (std::size_t offset = 0x40; offset <= 0x44; ++offset) {
-        if (at<std::uint8_t>(entry, offset) > 1) return false;
-    }
-    auto* first = at<std::byte*>(entry, 0x28);
-    auto* last = at<std::byte*>(entry, 0x30);
-    auto* limit = at<std::byte*>(entry, 0x38);
-    if (first || last || limit) {
-        const auto start = reinterpret_cast<std::uintptr_t>(first);
-        const auto end = reinterpret_cast<std::uintptr_t>(last);
-        const auto capacity = reinterpret_cast<std::uintptr_t>(limit);
-        if (start > end || end > capacity || end - start > (1 << 20)) return false;
-    }
-    return true;
-}
 void clearEffects() {
-    if (!module(Id::MilkBucket).enabled) return;
+    const auto& milk = module(Id::MilkBucket);
     auto* self = world::player();
-    if (!self) return;
-    auto* component = world::component(self, mobEffectsType, 0x18);
-    if (!component) return;
-    auto* first = at<std::byte*>(component, 0);
-    auto* last = at<std::byte*>(component, 8);
-    if (!first || !last || last <= first) return;
-    const std::size_t bytes = static_cast<std::size_t>(last - first);
-    if (bytes < effectMinimum || bytes > 0x4000 || !memory::readable(first, bytes)) return;
-    std::size_t stride = 0;
-    for (std::size_t candidate = effectMinimum; candidate <= bytes; candidate += 8) {
-        if (bytes % candidate) continue;
-        bool valid = true;
-        for (std::size_t offset = 0; offset < bytes; offset += candidate) {
-            if (!validEffect(first + offset)) { valid = false; break; }
-        }
-        if (valid) { stride = candidate; break; }
-    }
-    if (!stride) return;
-    for (std::size_t offset = 0; offset < static_cast<std::size_t>(last - first);) {
-        auto* entry = first + offset;
-        const auto id = at<std::uint32_t>(entry, 0);
-        const auto& milk = module(Id::MilkBucket);
-        if (!((id == darknessEffect && milk.flag("darkness")) || (id == 9 && milk.flag("nausea")) || (id == 15 && milk.flag("blindness")))) { offset += stride; continue; }
-        last -= stride;
-        if (last != entry) std::memcpy(entry, last, stride);
-    }
-    at<std::byte*>(component, 8) = last;
+    if (!milk.enabled || !removeEffect || !self || !world::component(self, mobEffectsType, 0x18)) return;
+    if (milk.flag("darkness")) removeEffect(self, darknessEffect);
+    if (milk.flag("nausea")) removeEffect(self, 9);
+    if (milk.flag("blindness")) removeEffect(self, 15);
 }
 void* material(Shared& slot, std::string name) {
     if (slot.object || !materials) return slot.object;
@@ -202,11 +158,13 @@ Vector operator*(Vector a, float scale) {
 Block cell(Vector p) {
     return {static_cast<int>(std::floor(p.x)), static_cast<int>(std::floor(p.y)), static_cast<int>(std::floor(p.z))};
 }
-bool solid(std::byte* region, Block place) {
+std::string_view blockName(std::byte* region, Block place) {
     auto* block = callVirtual<std::byte*>(region, 2, &place);
     auto* type = block ? at<std::byte*>(block, 0x68) : nullptr;
-    if (!type) return false;
-    const auto name = native::view(at<Text>(type, 0x98));
+    return type ? native::view(at<Text>(type, 0x98)) : std::string_view{};
+}
+bool solid(std::byte* region, Block place) {
+    const auto name = blockName(region, place);
     return !name.empty() && name != "air" && name != "water" && name != "flowing_water" && name != "lava" && name != "flowing_lava" && name != "tallgrass" && name != "short_grass" && !name.ends_with("torch");
 }
 float crossing(float p, float speed, int coord) {
@@ -230,34 +188,78 @@ bool impact(std::byte* region, Vector p, Vector velocity, Vector& end) {
     }
     return false;
 }
+bool intercept(Vector p, Vector delta, Bounds box, float& closest) {
+    float nearTime = 0, farTime = closest;
+    const auto slab = [&](float origin, float step, float low, float high) {
+        low -= 0.15f;
+        high += 0.15f;
+        if (std::abs(step) < 1e-7f) return origin >= low && origin <= high;
+        float a = (low - origin) / step, b = (high - origin) / step;
+        if (a > b) std::swap(a, b);
+        nearTime = std::max(nearTime, a);
+        farTime = std::min(farTime, b);
+        return nearTime <= farTime;
+    };
+    if (!slab(p.x, delta.x, box.low.x, box.high.x) || !slab(p.y, delta.y, box.low.y, box.high.y) || !slab(p.z, delta.z, box.low.z, box.high.z)) return false;
+    closest = nearTime;
+    return true;
+}
+std::vector<Bounds> targetsInWorld() {
+    auto* level = world::level();
+    auto* self = world::player();
+    std::vector<Bounds> boxes;
+    if (!level || !self) return boxes;
+    List<std::byte*> actors{};
+    callVirtual<void>(level, 0x145, &actors);
+    for (auto* actor : actors) {
+        if (!actor || actor == self || callVirtual<bool>(actor, 0x1F)) continue;
+        auto* shape = at<Bounds*>(actor, 0x250);
+        if (!shape || shape->high.y <= shape->low.y) continue;
+        auto* type = world::component(actor, actorType, 4);
+        if (type && (at<unsigned>(type, 0) & 0x100)) boxes.push_back(*shape);
+    }
+    native::release(actors);
+    return boxes;
+}
 void trajectory(Pen& pen, std::byte* region, const world::Snapshot& state, std::string_view item) {
     const auto& mod = module(Id::Trajectories);
     float speed = 1.5f;
-    float gravity = 0.03f;
+    const bool wind = item == "wind_charge";
+    const bool noDrag = wind || item == "ender_pearl";
+    float gravity = wind ? 0.f : item == "ender_pearl" ? 0.025f : 0.03f;
+    const float inertia = noDrag ? 1.f : 0.99f;
+    const float submerged = noDrag ? 1.f : item == "trident" ? 0.99f : 0.6f;
     float pitch = state.pitch;
     if (item == "bow" || item == "crossbow" || item == "trident") {
         const float charge = state.drawn < 0 ? 1 : state.drawn;
-        speed = item == "bow" ? charge * (charge + 2) : item == "crossbow" ? 3.15f : 2.5f;
+        speed = item == "bow" ? charge * (charge + 2) : item == "crossbow" ? 3.15f : 4.f;
         if (speed < 0.3f) return;
+        gravity = item == "trident" ? 0.1f : 0.05f;
+    } else if (item == "splash_potion" || item == "lingering_potion" || item == "experience_bottle" || item == "xp_bottle") {
+        speed = 0.5f;
         gravity = 0.05f;
-    } else if (item == "splash_potion" || item == "lingering_potion" || item == "experience_bottle") {
-        speed = item == "experience_bottle" ? 0.7f : 0.5f;
-        gravity = item == "experience_bottle" ? 0.07f : 0.05f;
         pitch -= 20;
-    } else if (item != "ender_pearl" && item != "snowball" && item != "egg") return;
+    } else if (!wind && item != "ender_pearl" && item != "snowball" && item != "egg") return;
     const float yaw = state.yaw * 0.017453293f;
     pitch *= 0.017453293f;
     const Vector right{std::cos(yaw), 0, std::sin(yaw)};
     const Vector forward{-right.z, 0, right.x};
     Vector velocity = forward * (speed * std::cos(pitch)) + Vector{0, -speed * std::sin(pitch), 0};
     Vector p = state.position + Vector{0, -0.1f, 0};
+    const auto boxes = targetsInWorld();
     const float width = mod.number("width") * 0.005f;
     const Vector side = right * width;
     pen.start(quadList, 160 * 16 + 24);
     pen.color(unpack(mod.number("arc"), 1));
     for (int tick = 0; tick < 160 && p.y > -128; ++tick) {
         Vector end = p + velocity;
-        const bool hit = impact(region, p, velocity, end);
+        bool hit = impact(region, p, velocity, end);
+        const auto delta = end + p * -1;
+        float closest = 1;
+        for (const auto& box : boxes) {
+            if (intercept(p, delta, box, closest)) hit = true;
+        }
+        if (closest < 1) end = p + delta * closest;
         const Vector up = forward * (-velocity.y * width / speed) + Vector{0, width * std::cos(pitch), 0};
         for (Vector offset : {side, up}) pen.quad(p + offset, end + offset, end + offset * -1, p + offset * -1);
         if (hit) {
@@ -270,7 +272,8 @@ void trajectory(Pen& pen, std::byte* region, const world::Snapshot& state, std::
             break;
         }
         p = end;
-        velocity = velocity * 0.99f;
+        const auto medium = blockName(region, cell(p));
+        velocity = velocity * (medium == "water" || medium == "flowing_water" ? submerged : inertia);
         velocity.y -= gravity;
     }
     pen.finish();
@@ -510,7 +513,7 @@ void hookNametag(void* context, void* view, Text* tag, void* font, void* mesh) {
 }
 void hookInput(Word a, Word b, Word c, Word d, Word e, Word f, Word g, Word h, Word i, Word j, Word k, Word l, Word m, Word n, Word o, Word p, Word q, Word r) {
     const auto hold = [] {
-        if (!module(Id::AlwaysSprint).enabled || !game::playing()) return;
+        if ((module(Id::Freecam).enabled && module(Id::Freecam).available) || !module(Id::AlwaysSprint).enabled || !game::playing()) return;
         if (auto* input = world::component(world::player(), inputType, 100)) at<std::uint8_t>(input, 17) |= 1;
     };
     const auto freeze = [] {
@@ -686,6 +689,9 @@ void hookPackets() {
 }
 }
 void attach() {
+    removeEffect = reinterpret_cast<decltype(removeEffect)>(memory::findUnique("55 41 57 41 56 41 55 41 54 56 57 53 48 83 EC 68 48 8D 6C 24 60 48 C7 45 00 FE FF FF FF 4C 8B 41 10 8B 41 18 4D 8B 48 48 4D 8B 50 50 4D 29 CA 49 C1 EA 03 41 FF CA 41 81 E2 50 B5 A1 E6"));
+    module(Id::MilkBucket).available = removeEffect != nullptr;
+    log::info("Milk Bucket {}", module(Id::MilkBucket).available);
     void* probe = memory::allocate(16);
     memory::release(probe);
     log::info("Game memory {}", probe ? "found" : "missing");
@@ -706,7 +712,7 @@ void attach() {
     hook("weather", memory::find("55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC ? ? ? ? 48 8D AC 24 ? ? ? ? 0F 29 BD ? ? ? ? 0F 29 B5 ? ? ? ? 48 C7 85 ? ? ? ? ? ? ? ? 48 89 CE 48 8B 81 ? ? ? ? 48 3B 81", false), hookWeather, originalWeather, {Id::ClearWeather});
     hook("sky", memory::findUnique("48 89 D0 41 0F 10 00 0F 11 02 F3 0F 10 05"), hookSky, originalSky, {Id::SkyColor});
     hook("nametags", called("E8 ? ? ? ? 49 81 C7 ? ? ? ? 4D 39 E7 75 ? 48 83 C4"), hookNametag, originalNametag, {Id::Nickname});
-    hook("movement", memory::findUnique("41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC ? ? ? ? 4C 8B 94 24"), hookInput, originalInput, {Id::AlwaysSprint});
+    hook("movement", memory::findUnique("41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC ? ? ? ? 4C 8B 94 24"), hookInput, originalInput, {Id::AlwaysSprint, Id::Freecam});
     hook("game interface", called("E8 ? ? ? ? 90 48 8B 4B ? 48 85 C9 74 ? 48 8B 01 48 8B 40 ? 48 89 FA FF 15 ? ? ? ? 90 48 8D 4D"), hookScreen, originalScreen, {Id::Scoreboard, Id::BossBar, Id::PaperDoll, Id::GameCoordinates, Id::Armor, Id::ItemCounter});
     shulker::attach();
 }
@@ -715,7 +721,7 @@ void update() {
     packs::attach();
     clearEffects();
     const int levels = requestedLevels.exchange(0);
-    if (levels > 0 && module(Id::GiveXP).enabled && world::localWorld()) send(std::format("/xp {}L @s", levels));
+    if (levels > 0 && module(Id::GiveXP).enabled && world::player() && world::level()) send(std::format("/xp {}L @s", levels));
     auto* self = world::player();
     updateScale();
     updateNametag();

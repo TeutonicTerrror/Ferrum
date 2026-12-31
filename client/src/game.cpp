@@ -101,6 +101,9 @@ std::atomic<bool> menuOpen = false;
 bool regrab = false;
 bool freelookActive = false;
 Quaternion freelookAngles;
+void (*originalView)(void*, void*) = nullptr;
+void* (*resolveCamera)(void*, void*) = nullptr;
+std::byte* freecamOwner = nullptr;
 bool freecamActive = false;
 Quaternion freecamBody;
 native::Vector freecamPosition;
@@ -301,7 +304,10 @@ void rebuildChunks() {
     writeOption(option, value);
 }
 void updateOptions() {
-    if (!world::player()) freecamActive = false;
+    if (!world::player()) {
+        freecamActive = false;
+        freecamOwner = nullptr;
+    }
     const double now = seconds();
     const float elapsed = static_cast<float>(std::clamp(now - lastOptions, 0.0, 0.25));
     const bool world = inWorld();
@@ -337,7 +343,7 @@ float hookGamma(void* self, void* extra) {
 }
 int hookPerspective(void* self) {
     if (active(Id::LookBehind)) return module(Id::LookBehind).number("view") > 0.5f ? 1 : 2;
-    if (freecamWanted()) return 1;
+    if (freecamWanted()) return 0;
     return active(Id::Freelook) ? 1 : originalPerspective(self);
 }
 bool hookHideHand(void* self) {
@@ -367,12 +373,6 @@ void showLiquid(const LiquidState& state) {
 }
 void hookRenderLevel(void* self, void* context, void* extra) {
     auto* view = at<std::byte*>(self, 0x488);
-    native::Vector savedOrigin{};
-    const bool freecam = view && freecamActive;
-    if (freecam) {
-        savedOrigin = at<native::Vector>(view, 0x660);
-        at<native::Vector>(view, 0x660) = freecamPosition;
-    }
     liquidView = view;
     const LiquidState state = hideLiquid(view);
     originalRenderLevel(self, context, extra);
@@ -382,52 +382,73 @@ void hookRenderLevel(void* self, void* context, void* extra) {
         at<float>(view, 0xF58) *= zoomLevel;
         at<float>(view, 0xF6C) *= zoomLevel;
     }
-    if (freecam) at<native::Vector>(view, 0x660) = savedOrigin;
 }
 void hookFrame(void* self, void* context, void* extra) {
     const LiquidState state = inWorld() ? hideLiquid(liquidView) : LiquidState{};
     originalFrame(self, context, extra);
     showLiquid(state);
 }
+void hookView(void* view, void* context) {
+    auto* source = at<void*>(view, 0x1168);
+    if (!freecamWanted() || !source || !resolveCamera) {
+        freecamOwner = nullptr;
+        originalView(view, context);
+        return;
+    }
+    alignas(16) std::byte handle[32]{};
+    resolveCamera(handle, source);
+    auto* camera = at<bool>(handle, 24) ? world::cameraComponent(handle) : nullptr;
+    if (!camera) {
+        originalView(view, context);
+        return;
+    }
+    auto& position = at<native::Vector>(camera, 0x48);
+    const auto saved = position;
+    const auto live = at<Quaternion>(camera, 0x38);
+    if (!freecamOwner || freecamOwner != world::dimension()) {
+        freecamOwner = world::dimension();
+        freecamPosition = saved;
+        freecamLast = seconds();
+    }
+    const double now = seconds();
+    const float elapsed = static_cast<float>(std::clamp(now - freecamLast, 0.0, 0.1));
+    freecamLast = now;
+    if (playing()) {
+        const float forwardAxis = (input::keyDown('W') ? 1.0f : 0.0f) - (input::keyDown('S') ? 1.0f : 0.0f);
+        const float sideAxis = (input::keyDown('D') ? 1.0f : 0.0f) - (input::keyDown('A') ? 1.0f : 0.0f);
+        const float upAxis = (input::keyDown(VK_SPACE) ? 1.0f : 0.0f) - ((input::keyDown(VK_LSHIFT) || input::keyDown(VK_RSHIFT)) ? 1.0f : 0.0f);
+        const native::Vector forward = rotate(live, {0, 0, -1});
+        const native::Vector right = rotate(live, {1, 0, 0});
+        const float x = forward.x * forwardAxis + right.x * sideAxis;
+        const float y = forward.y * forwardAxis + upAxis;
+        const float z = forward.z * forwardAxis + right.z * sideAxis;
+        const float length = std::sqrt(x * x + y * y + z * z);
+        if (length > 0.0001f) {
+            const float step = module(Id::Freecam).number("speed") * elapsed / std::max(1.0f, length);
+            freecamPosition.x += x * step;
+            freecamPosition.y += y * step;
+            freecamPosition.z += z * step;
+        }
+    }
+    position = freecamPosition;
+    originalView(view, context);
+    position = saved;
+}
 void hookUpdatePlayer(void* camera, void* first, void* second) {
     Quaternion& angles = at<Quaternion>(camera, 0x38);
-    native::Vector& position = at<native::Vector>(camera, 0x48);
     const Quaternion live = angles;
     if (freecamWanted()) {
-        if (!freecamActive) {
-            freecamActive = true;
-            freecamPosition = position;
-            freecamBody = live;
-            freecamLast = seconds();
-        }
-        const double now = seconds();
-        const float elapsed = static_cast<float>(std::clamp(now - freecamLast, 0.0, 0.1));
-        freecamLast = now;
-        if (playing()) {
-            const float forwardAxis = (input::keyDown('W') ? 1.0f : 0.0f) - (input::keyDown('S') ? 1.0f : 0.0f);
-            const float sideAxis = (input::keyDown('D') ? 1.0f : 0.0f) - (input::keyDown('A') ? 1.0f : 0.0f);
-            const float upAxis = (input::keyDown(VK_SPACE) ? 1.0f : 0.0f) - ((input::keyDown(VK_LSHIFT) || input::keyDown(VK_RSHIFT)) ? 1.0f : 0.0f);
-            const native::Vector forward = rotate(live, {0, 0, -1});
-            const native::Vector right = rotate(live, {1, 0, 0});
-            const float x = forward.x * forwardAxis + right.x * sideAxis;
-            const float y = forward.y * forwardAxis + upAxis;
-            const float z = forward.z * forwardAxis + right.z * sideAxis;
-            const float length = std::sqrt(x * x + y * y + z * z);
-            if (length > 0.0001f) {
-                const float step = module(Id::Freecam).number("speed") * elapsed / std::max(1.0f, length);
-                freecamPosition.x += x * step;
-                freecamPosition.y += y * step;
-                freecamPosition.z += z * step;
-            }
-        }
+        if (!freecamActive) freecamBody = freelookActive ? freelookAngles : live;
+        freecamActive = true;
+        freelookActive = false;
         angles = freecamBody;
         originalUpdatePlayer(camera, first, second);
         angles = live;
-        position = freecamPosition;
         return;
     }
     if (freecamActive) {
         freecamActive = false;
+        freecamOwner = nullptr;
         angles = freecamBody;
         originalUpdatePlayer(camera, first, second);
         return;
@@ -519,11 +540,15 @@ void install() {
     releaseCursor = reinterpret_cast<void (*)(void*)>(memory::findUnique("56 48 83 EC ? 48 89 CE 48 8B 01 48 8B 80 ? ? ? ? FF 15 ? ? ? ? 84 C0 74 ? 48 8B 8E ? ? ? ? 48 8B 01 48 8B 80 ? ? ? ? 48 8B 15 ? ? ? ? 48 83 C4 ? 5E 48 FF E2 48 83 C4 ? 5E C3 CC CC CC CC CC CC CC CC CC CC CC CC CC CC 56 53"));
     attach("cursor", "56 48 83 EC ? 48 89 CE 48 8B 01 48 8B 80 ? ? ? ? FF 15 ? ? ? ? 84 C0 74 ? 48 8B 8E ? ? ? ? 48 8B 01 48 8B 80 ? ? ? ? 48 8B 15 ? ? ? ? 48 83 C4 ? 5E 48 FF E2 48 83 C4 ? 5E C3 CC CC CC CC CC CC CC CC CC CC CC CC CC CC 56 48 83 EC", hookGrab, originalGrab, {});
     attach("gamma", "48 83 EC 38 48 8B 05 ? ? ? ? 48 31 E0 48 89 44 24 ? 48 8B 01 48 8B 40 08 48 8D 54 24 ? 41 B8 32 00 00 00", hookGamma, originalGamma, {Id::Fullbright});
-    attach("perspective", "48 83 EC 38 48 8B 05 ? ? ? ? 48 31 E0 48 89 44 24 ? 48 8B 01 48 8B 40 08 48 8D 54 24 ? 41 B8 03 00 00 00", hookPerspective, originalPerspective, {Id::Freelook, Id::LookBehind});
+    attach("perspective", "48 83 EC 38 48 8B 05 ? ? ? ? 48 31 E0 48 89 44 24 ? 48 8B 01 48 8B 40 08 48 8D 54 24 ? 41 B8 03 00 00 00", hookPerspective, originalPerspective, {Id::Freecam, Id::Freelook, Id::LookBehind});
     attach("hand", "48 83 EC 38 48 8B 05 ? ? ? ? 48 31 E0 48 89 44 24 ? 48 8B 01 48 8B 40 08 48 8D 54 24 ? 41 B8 A6 01 00 00", hookHideHand, originalHideHand, {});
     attach("world view", "55 41 57 41 56 41 54 56 57 53 48 81 EC ? ? ? ? 48 8D AC 24 ? ? ? ? 44 0F 29 9D ? ? ? ? 44 0F 29 95 ? ? ? ? 66 44 0F 7F 8D", hookRenderLevel, originalRenderLevel, {Id::Zoom, Id::LiquidTints, Id::DynamicLighting, Id::Trajectories});
     attach("frame", "55 41 57 41 56 41 54 56 57 53 48 81 EC C0 00 00 00 48 8D AC 24 80 00 00 00 48 C7 45 38 FE FF FF FF 4C 89 C3", hookFrame, originalFrame, {});
-    attach("camera", "41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC ? ? ? ? 44 0F 29 94 24 ? ? ? ? 44 0F 29 8C 24 ? ? ? ? 44 0F 29 84 24 ? ? ? ? 0F 29 BC 24 ? ? ? ? 0F 29 B4 24 ? ? ? ? 4C 89 C6", hookUpdatePlayer, originalUpdatePlayer, {Id::Freelook});
+    auto* resolver = memory::findUnique("48 8B 96 68 11 00 00 48 8D 4C 24 60 E8 ? ? ? ? 80 7C 24 78 01 0F 85 11 08 00 00");
+    if (resolver) resolveCamera = reinterpret_cast<decltype(resolveCamera)>(memory::relative(resolver + 12, 1));
+    if (!resolveCamera) module(Id::Freecam).available = false;
+    attach("camera view", "41 57 41 56 41 54 56 57 53 48 81 EC E8 00 00 00 44 0F 29 9C 24 D0 00 00 00 44 0F 29 94 24 C0 00 00 00 44 0F 29 8C 24 B0 00 00 00 44 0F 29 84 24 A0 00 00 00 0F 29 BC 24 90 00 00 00 0F 29 B4 24 80 00 00 00 49 89 D6 48 89 CE C6 42 38 01", hookView, originalView, {Id::Freecam});
+    attach("camera", "41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC ? ? ? ? 44 0F 29 94 24 ? ? ? ? 44 0F 29 8C 24 ? ? ? ? 44 0F 29 84 24 ? ? ? ? 0F 29 BC 24 ? ? ? ? 0F 29 B4 24 ? ? ? ? 4C 89 C6", hookUpdatePlayer, originalUpdatePlayer, {Id::Freecam, Id::Freelook});
     attach("turning", "55 41 57 41 56 41 54 56 57 53 48 81 EC ? ? ? ? 48 8D AC 24 ? ? ? ? 44 0F 29 55 ? 44 0F 29 4D ? 44 0F 29 45 ? 0F 29 7D ? 0F 29 75 ? 48 C7 45 ? ? ? ? ? 48 89 D7", hookTurn, originalTurn, {Id::CinematicCamera});
     attach("time", "48 63 C2 48 69 C8 ? ? ? ? 48 89 CA 48 C1 EA ? 48 C1 F9 ? 01 D1 69 C9 ? ? ? ? 29 C8 F3 0F 2A C0 F3 0F 58 C2", hookTime, originalTime, {Id::TimeChanger});
     if (mouseDevice) attach("mouse", "41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC ? ? ? ? 44 0F 29 44 24 ? 0F 29 7C 24 ? 0F 29 74 24 ? 48 89 4C 24", hookMouse, originalMouse, {Id::Cps});

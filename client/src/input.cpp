@@ -117,6 +117,8 @@ bool handleKey(int key, bool down, bool repeated) {
         return down;
     }
     if (!game::playing()) return false;
+    const auto& flight = module(Id::Freecam);
+    if (flight.enabled && flight.available && key != flight.bind && (key == 'W' || key == 'A' || key == 'S' || key == 'D' || key == VK_SPACE || key == VK_LSHIFT || key == VK_RSHIFT)) return down;
     for (Latch& latch : latches) {
         const Module& entry = module(latch.id);
         if (!entry.enabled) release(latch);

@@ -420,8 +420,8 @@ void settingsPage(ImDrawList* list, Module& entry, ImVec2 from, ImVec2 to) {
         }
     }
     if (entry.id == Id::GiveXP) {
-        const bool ready = entry.enabled && game::inWorld() && world::snapshot().server.empty();
-        const float center = row("Give XP", ready ? "Requires cheats in your own world" : "Enable Give XP in a world you host", 58);
+        const bool ready = entry.enabled && entry.available && game::inWorld();
+        const float center = row("Give XP", ready ? "Requires permission to use /xp" : "Enable Give XP and join a world", 58);
         if (button(list, "give", "Give", {to.x - 120 * scale, center - 17 * scale}, {to.x, center + 17 * scale}) && ready) effects::giveXP();
     }
     const float middle = row("Defaults", "Puts back the settings above", 58);

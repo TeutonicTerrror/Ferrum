@@ -8,6 +8,7 @@
 #include <optional>
 #include <atomic>
 #include <cmath>
+#include <cstring>
 #include <unordered_map>
 namespace ferrum::world {
 namespace {
@@ -97,6 +98,7 @@ constexpr std::uint32_t portalType = 0x94211021;
 
 std::atomic<std::uint64_t> hostRuntime = 0;
 std::atomic<bool> autoTotem = false;
+std::atomic<ULONGLONG> lastHostTick = 0;
 std::atomic<bool> instantPortal = false;
 std::byte* serverOffhand = nullptr;
 void* (*copyStack)(void*, void*) = nullptr;
@@ -104,13 +106,15 @@ void (*tickPortal)(std::byte*) = nullptr;
 bool (*canTravel)(std::byte*) = nullptr;
 std::byte* portalCaller = nullptr;
 
-std::byte* serverComponent(std::byte* actor, std::uint32_t type, std::size_t size) {
-    auto* owner = at<std::byte*>(actor, 0x10);
+std::byte* entityComponent(std::byte* owner, std::uint32_t entity, std::uint32_t type, std::size_t size) {
     if (!owner) return nullptr;
     const auto& pools = at<List<Pool>>(owner, 0x68);
     if (pools.size() > 32768) return nullptr;
     const auto* pool = std::ranges::find(pools, type, &Pool::type);
-    return pool != pools.last && pool->storage ? lookup(pool->storage, at<std::uint32_t>(actor, 0x18), size) : nullptr;
+    return pool != pools.last && pool->storage ? lookup(pool->storage, entity, size) : nullptr;
+}
+std::byte* serverComponent(std::byte* actor, std::uint32_t type, std::size_t size) {
+    return entityComponent(at<std::byte*>(actor, 0x10), at<std::uint32_t>(actor, 0x18), type, size);
 }
 bool hostPlayer(std::byte* actor) {
     const auto expected = hostRuntime.load();
@@ -183,8 +187,51 @@ bool isTotem(std::byte* stack) {
     const auto name = itemName(item);
     return name == "totem" || name == "totem_of_undying";
 }
-void equipTotem(std::byte* actor) {
-    auto* gear = serverComponent(actor, equipmentType, 16);
+struct RequestSlot {
+    std::uint8_t container;
+    std::byte dynamic[11]{};
+    std::uint8_t slot;
+    alignas(8) std::byte networkId[24]{};
+};
+static_assert(sizeof(RequestSlot) == 40 && offsetof(RequestSlot, networkId) == 16);
+void (*beginSwap)(void*, bool) = nullptr;
+void* (*makeSwap)(void**, const RequestSlot*, const RequestSlot*) = nullptr;
+void (*submitSwap)(void*, void**) = nullptr;
+void (*finishSwap)(void*) = nullptr;
+bool remoteSwap = false;
+bool hostedSwap = false;
+
+void attachSwap() {
+    beginSwap = reinterpret_cast<decltype(beginSwap)>(memory::findUnique("55 41 57 41 56 56 57 53 48 83 EC 68 48 8D 6C 24 60 48 C7 45 00 FE FF FF FF 48 89 CE 48 8B 41 38 48 8B 48 20 48 85 C9 0F 84 ? ? ? ? 84 D2 74 18"));
+    makeSwap = reinterpret_cast<decltype(makeSwap)>(memory::findUnique("41 56 56 57 53 48 83 EC 28 4C 89 C7 48 89 D3 48 89 CE 48 8B 0D ? ? ? ? 48 8B 01 48 8B 40 08 BA 68 00 00 00 FF 15 ? ? ? ? 48 85 C0 0F 84 ? ? ? ? C6 40 08 02"));
+    submitSwap = reinterpret_cast<decltype(submitSwap)>(memory::findUnique("55 56 57 53 48 81 EC F8 00 00 00 48 8D AC 24 80 00 00 00 48 C7 45 70 FE FF FF FF 48 89 CE 48 89 55 68 48 8B 12 E8 ? ? ? ? 90 84 C0"));
+    finishSwap = reinterpret_cast<decltype(finishSwap)>(memory::findUnique("55 56 57 53 48 83 EC 38 48 8D 6C 24 30 48 C7 45 00 FE FF FF FF 48 89 CE 48 8D 55 F0 E8 ? ? ? ? 48 8B 5D F0 48 85 DB 0F 84 ? ? ? ? 48 8B 7E 70"));
+    remoteSwap = copyStack && beginSwap && makeSwap && submitSwap && finishSwap;
+    log::info("Network inventory swaps {}", remoteSwap);
+}
+bool requestSwap(std::byte* manager, int index, std::byte* stack, std::byte* previous) {
+    if (!manager || !at<bool>(manager, 9) || !at<void*>(manager, 0x38) || at<void*>(manager, 0x68)) return false;
+    if (at<unsigned char>(stack, 0x90) != 0 || at<int>(stack, 0x80) <= 0) return false;
+    RequestSlot source{.container = 12, .slot = static_cast<std::uint8_t>(index)};
+    RequestSlot destination{.container = 34, .slot = 0};
+    std::memcpy(source.networkId, stack + 0x80, 4);
+    if (itemOf(previous)) {
+        if (at<unsigned char>(previous, 0x90) != 0 || at<int>(previous, 0x80) <= 0) return false;
+        std::memcpy(destination.networkId, previous + 0x80, 4);
+    }
+    beginSwap(manager, false);
+    auto* request = at<std::byte*>(manager, 0x68);
+    if (!request) return false;
+    void* action = nullptr;
+    makeSwap(&action, &source, &destination);
+    auto* before = at<void*>(request, 0x38);
+    if (action) submitSwap(manager, &action);
+    if (at<void*>(request, 0x38) != before) return true;
+    finishSwap(manager);
+    return false;
+}
+void equipTotem(std::byte* actor, bool remote = false) {
+    auto* gear = remote ? component(actor, equipmentType, 16) : serverComponent(actor, equipmentType, 16);
     auto* hands = gear ? at<std::byte*>(gear, 0) : nullptr;
     auto* supplies = at<std::byte*>(actor, 0x5F8);
     auto* inventory = supplies ? at<std::byte*>(supplies, 0xB8) : nullptr;
@@ -194,6 +241,8 @@ void equipTotem(std::byte* actor) {
     for (int slot = 0; slot < inventorySlots; ++slot) {
         auto* stack = callVirtual<std::byte*>(inventory, 7, slot);
         if (!isTotem(stack) || at<std::uint8_t>(stack, 0x22) != 1) continue;
+        auto* manager = remote ? at<std::byte*>(actor, 0xAF8) : nullptr;
+        if (remote && !requestSwap(manager, slot, stack, previous)) return;
         alignas(16) std::byte saved[0x98]{};
         copyStack(saved, previous);
         callVirtual<void>(actor, 78, stack);
@@ -202,11 +251,15 @@ void equipTotem(std::byte* actor) {
             if (isTotem(callVirtual<std::byte*>(inventory, 7, slot))) callVirtual<void>(actor, 78, saved);
         }
         callVirtual<void>(saved, 0, 0);
+        if (remote) finishSwap(manager);
         return;
     }
 }
 void playerTick(std::byte* actor) {
-    if (autoTotem && hostPlayer(actor)) equipTotem(actor);
+    if (autoTotem && hostPlayer(actor)) {
+        lastHostTick = GetTickCount64();
+        equipTotem(actor);
+    }
     tickPortal(actor);
 }
 bool travel(std::byte* actor) {
@@ -226,14 +279,27 @@ void attachHost() {
     auto* tick = memory::findUnique("55 41 57 41 56 56 57 53 48 81 EC B8 00 00 00 48 8D AC 24 80 00 00 00 48 C7 45 30 FE FF FF FF 48 89 CE 4C 8B 41 10 8B 41 18 49 8B 50 48");
     auto* check = memory::findUnique("48 83 EC 28 80 B9 99 02 00 00 00 74 07 31 C0 48 83 C4 28 C3 48 83 C1 08 E8 ? ? ? ? 85 C0 0F 9F C0 48 83 C4 28");
     portalCaller = memory::findUnique("84 C0 74 41 8B 4B 14 8B 43 18 8D 51 01 89 53 14 39 C1 7C 31 89 43 14");
-    module(Id::AutoTotem).available = serverOffhand && copyStack && tick && memory::hook(tick, reinterpret_cast<void*>(playerTick), reinterpret_cast<void**>(&tickPortal));
+    attachSwap();
+    hostedSwap = serverOffhand && copyStack && tick && memory::hook(tick, reinterpret_cast<void*>(playerTick), reinterpret_cast<void**>(&tickPortal));
+    module(Id::AutoTotem).available = remoteSwap || hostedSwap;
     module(Id::InstantPortal).available = serverOffhand && portalCaller && check && memory::hook(check, reinterpret_cast<void*>(travel), reinterpret_cast<void**>(&canTravel));
     log::info("Auto Totem {}, Instant Portal {}", module(Id::AutoTotem).available, module(Id::InstantPortal).available);
 }
 void updateHost(std::byte* self) {
     const auto& totem = module(Id::AutoTotem);
     const auto& portal = module(Id::InstantPortal);
-    autoTotem = totem.enabled && totem.available;
+    autoTotem = totem.enabled && hostedSwap;
+    static ULONGLONG nextSwap = 0;
+    static std::byte* lastPlayer = nullptr;
+    const auto now = GetTickCount64();
+    if (self != lastPlayer) {
+        lastPlayer = self;
+        nextSwap = now + 500;
+    }
+    if (self && remoteSwap && totem.enabled && grabbed() && now >= nextSwap) {
+        nextSwap = now + 150;
+        if (now > lastHostTick.load() + 500) equipTotem(self, true);
+    }
     instantPortal = portal.enabled && portal.available;
     const auto& miner = module(Id::VeinMiner);
     const bool mining = miner.enabled && miner.available;
@@ -429,7 +495,6 @@ void updateSlow(std::byte* self, Snapshot& next) {
     const bool alive = next.health > 0;
     next.health = health(self);
     next.breaking = mode ? at<float>(mode, 0x24) : 0;
-    next.drawn = bowDraw(self);
     if (place) next.dimension = native::view(at<Text>(place, 0x20));
     for (int slot = 0; slot < 4; ++slot) next.armor[static_cast<std::size_t>(slot)] = describe(armorItem(slot));
     next.armor[4] = describe(held());
@@ -460,13 +525,12 @@ void updateSlow(std::byte* self, Snapshot& next) {
     if (module(Id::PlayerList).enabled) next.players = playerNames();
 }
 }
+std::byte* cameraComponent(std::byte* context) {
+    return entityComponent(at<std::byte*>(context, 8), at<std::uint32_t>(context, 16), 0x4F6047C7, 0x128);
+}
 std::string_view heldName() {
     auto* item = itemOf(held());
     return item ? itemName(item) : std::string_view{};
-}
-bool localWorld() {
-    auto* info = connectionInfo();
-    return player() && level() && info && !at<Text>(info, 0x20).length && !at<Text>(info, 0x40).length;
 }
 std::byte* game() {
     if (!platformSlot) return nullptr;
@@ -570,6 +634,7 @@ void update() {
         next.inside = true;
         next.position = state[0];
         next.before = state[1];
+        next.drawn = bowDraw(self);
         next.pitch = turn->x;
         next.yaw = turn->y;
         if (now - lastSlow >= 50) {
