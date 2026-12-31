@@ -4,12 +4,10 @@
 #include "modules.hpp"
 #include "world.hpp"
 #include <windows.h>
-#include <tlhelp32.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstring>
-#include <cwchar>
 #include <mutex>
 #include <string_view>
 #include <unordered_map>
@@ -34,8 +32,6 @@ std::atomic<bool> on = false;
 std::atomic<int> choices = 0;
 thread_local bool building = false;
 thread_local std::unordered_map<std::byte*, bool> known;
-ULONGLONG nextCheck = 0;
-bool ownWorld = false;
 int appliedChoices = 0;
 
 bool wanted(std::string_view name) {
@@ -87,23 +83,6 @@ void* hookRegion(void* tessellator, std::byte* region) {
     }
     return originalRegion(tessellator, region);
 }
-bool hosting() {
-    const HANDLE list = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-    THREADENTRY32 entry{};
-    bool found = false;
-    entry.dwSize = sizeof(entry);
-    if (list == INVALID_HANDLE_VALUE) return false;
-    for (BOOL more = Thread32First(list, &entry); more && !found; more = Thread32Next(list, &entry)) {
-        const HANDLE thread = entry.th32OwnerProcessID == GetCurrentProcessId() ? OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ThreadID) : nullptr;
-        PWSTR name = nullptr;
-        if (!thread) continue;
-        if (SUCCEEDED(GetThreadDescription(thread, &name)) && name) found = std::wcsstr(name, L"MC_SERVER") != nullptr;
-        LocalFree(name);
-        CloseHandle(thread);
-    }
-    CloseHandle(list);
-    return found;
-}
 }
 void attach() {
     auto* build = memory::findUnique("55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC 18 0C 00 00 48 8D AC 24 ? ? ? ? 44 0F 29 B5");
@@ -117,18 +96,9 @@ bool active() {
 }
 bool update() {
     const Module& entry = module(Id::XRay);
-    const ULONGLONG now = GetTickCount64();
     const bool inside = world::player() != nullptr;
-    if (entry.enabled && inside && now >= nextCheck) {
-        ownWorld = world::snapshot().server.empty() && hosting();
-        nextCheck = now + 1000;
-    }
-    if (!inside) {
-        ownWorld = false;
-        nextCheck = 0;
-    }
     const int chosen = (entry.flag("ores") ? 1 : 0) | (entry.flag("storage") ? 2 : 0) | (entry.flag("lava") ? 4 : 0);
-    const bool next = entry.enabled && entry.available && ownWorld;
+    const bool next = entry.enabled && entry.available && inside;
     const bool changed = next != on || (next && chosen != appliedChoices);
     choices = chosen;
     appliedChoices = chosen;

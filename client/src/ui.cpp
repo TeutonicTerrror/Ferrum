@@ -47,6 +47,8 @@ Module* page = nullptr;
 Scroll gridScroll;
 Scroll pageScroll;
 Scroll panelScroll;
+int structureDimension = 0;
+std::string structureSource;
 std::array<char, 64> search{};
 std::array<char, 256> draft{};
 const Setting* drafted = nullptr;
@@ -430,13 +432,22 @@ std::string liveSource;
 std::string liveServer;
 constexpr int minorFirst = 14;
 constexpr float structureWidth = 720;
-constexpr float structureTop = 88;
+constexpr float structureTop = 124;
 constexpr float structureRow = 48;
 constexpr float structureRowHeight = 44;
-constexpr float structureFooter = 64;
 constexpr int structureVisible = 8;
+constexpr float sliderTop = 58;
+constexpr float sliderHeight = 32;
 long long floorEighth(long long value) {
     return value / 8 - (value % 8 < 0);
+}
+int dimensionIndex(const std::string& source) {
+    return source == "nether" ? 1 : source == "end" ? 2 : 0;
+}
+long long viewAxis(long long value, int from, int to) {
+    if (from == to) return value;
+    const long long overworld = from == 1 ? value * 8 : value;
+    return to == 1 ? floorEighth(overworld) : overworld;
 }
 double locationDistance(const Location& row) {
     long long x = liveX;
@@ -449,6 +460,15 @@ double locationDistance(const Location& row) {
         z *= 8;
     }
     return std::hypot(static_cast<double>(row.x - x), static_cast<double>(row.z - z));
+}
+double panelDistance(const Location& row) {
+    const int from = row.end ? 2 : row.nether ? 1 : 0;
+    const int live = dimensionIndex(liveSource);
+    const long long px = viewAxis(liveX, live, structureDimension);
+    const long long pz = viewAxis(liveZ, live, structureDimension);
+    const long long x = viewAxis(row.x, from, structureDimension);
+    const long long z = viewAxis(row.z, from, structureDimension);
+    return std::hypot(static_cast<double>(x - px), static_cast<double>(z - pz));
 }
 void rebuildRows() {
     lookup.rows.clear();
@@ -539,6 +559,10 @@ void updateLookup() {
     liveX = feet.x;
     liveZ = feet.z;
     liveSource = snapshot.dimension == "Nether" ? "nether" : snapshot.dimension == "TheEnd" ? "end" : "overworld";
+    if (liveSource != structureSource) {
+        structureSource = liveSource;
+        structureDimension = dimensionIndex(liveSource);
+    }
     liveServer = snapshot.server;
     const auto seed = module(Id::Chunkbase).text("seed");
     pollLocations();
@@ -547,10 +571,6 @@ void updateLookup() {
     const long long dz = liveZ - lookup.requestZ;
     const bool moved = dx * dx + dz * dz >= 256;
     if (lookup.rows.empty() || lookup.source != liveSource || lookup.seed != seed || moved || lookup.status == "idle") requestLocations();
-}
-long long portalAxis(long long value, bool fromNether) {
-    if (fromNether) return value * 8;
-    return value / 8 - (value % 8 < 0);
 }
 void structurePanel(ImDrawList* list, ImVec2 screen) {
     constexpr ImU32 overworldColor = IM_COL32(126, 194, 156, 255);
@@ -577,14 +597,14 @@ void structurePanel(ImDrawList* list, ImVec2 screen) {
     std::ranges::sort(rows, [](const Location* left, const Location* right) {
         if (left->found != right->found) return left->found;
         if (!left->found) return left->id < right->id;
-        const double a = locationDistance(*left);
-        const double b = locationDistance(*right);
+        const double a = panelDistance(*left);
+        const double b = panelDistance(*right);
         if (a != b) return a < b;
         return left->id < right->id;
     });
     const int visible = std::max(1, std::min(static_cast<int>(rows.size()), structureVisible));
     const float viewDesign = failed ? 0.0f : static_cast<float>(visible) * structureRow;
-    const float height = failed ? 152.0f : structureTop + viewDesign + structureFooter;
+    const float height = failed ? 152.0f : structureTop + viewDesign + 16.0f;
     const ImVec2 origin = (screen - ImVec2{structureWidth * scale, height * scale}) * 0.5f;
     const auto at = [&](float x, float y) { return origin + ImVec2{x * scale, y * scale}; };
     const auto centerY = [&](float top, float rowHeight, ImFont* font, float size) {
@@ -612,10 +632,30 @@ void structurePanel(ImDrawList* list, ImVec2 screen) {
         write(list, medium, 14, at(margin, 108), quiet, note);
         return;
     }
-    const std::string statusText = loading ? (std::ranges::any_of(rows, [](const Location* row) { return row->found; }) ? "Updating" : "Searching") : "Live";
     const float statusX = margin + measure(strong, 20, "Nearby structures").x / scale + 12;
-    write(list, medium, 14, at(statusX, centerY(16, 34, medium, 14)), quiet, statusText);
-    const float headerY = centerY(64, 20, medium, 14);
+    if (loading) {
+        const char* statusText = std::ranges::any_of(rows, [](const Location* row) { return row->found; }) ? "Updating" : "Searching";
+        write(list, medium, 14, at(statusX, centerY(16, 34, medium, 14)), quiet, statusText);
+    }
+    static constexpr std::array<const char*, 3> dimensionNames = {"Overworld", "Nether", "The End"};
+    constexpr float sliderWidth = 300;
+    const float sliderLeft = structureWidth - margin - sliderWidth;
+    const float sliderRight = structureWidth - margin;
+    const float sliderTextY = centerY(sliderTop, sliderHeight, medium, 14);
+    const float step = sliderWidth / 3;
+    const float place = spring(ImGui::GetID("structureView"), static_cast<float>(structureDimension), 900, 60);
+    write(list, medium, 14, at(margin, sliderTextY), quiet, "Coordinates");
+    list->AddRectFilled(at(sliderLeft, sliderTop), at(sliderRight, sliderTop + sliderHeight), tint(sunken, 1), 8 * scale);
+    list->AddRectFilled(at(sliderLeft + place * step + 2, sliderTop + 2), at(sliderLeft + (place + 1) * step - 2, sliderTop + sliderHeight - 2), tint(lifted, 1), 6 * scale);
+    for (int index = 0; index < 3; ++index) {
+        const float x = sliderLeft + static_cast<float>(index) * step;
+        ImGui::PushID(index);
+        if (area("dimension", at(x, sliderTop), at(x + step, sliderTop + sliderHeight))) structureDimension = index;
+        const ImVec2 size = measure(medium, 14, dimensionNames[static_cast<std::size_t>(index)]);
+        write(list, medium, 14, at(x + (step - size.x / scale) / 2, sliderTextY), structureDimension == index || ImGui::IsItemHovered() ? ink : quiet, dimensionNames[static_cast<std::size_t>(index)]);
+        ImGui::PopID();
+    }
+    const float headerY = centerY(94, 20, medium, 14);
     write(list, medium, 14, at(nameX, headerY), quiet, "Structure");
     textRight(distanceX, headerY, "Distance", 14, quiet);
     textRight(xX, headerY, "X", 14, quiet);
@@ -625,49 +665,32 @@ void structurePanel(ImDrawList* list, ImVec2 screen) {
     const ImVec2 from = at(margin, structureTop);
     const ImVec2 to = at(structureWidth - margin, structureTop + viewDesign);
     beginScroll(panelScroll, from, to);
-    const Location* hovered = nullptr;
-    const ImVec2 mouse = ImGui::GetIO().MousePos;
-    const bool overList = mouse.x >= from.x && mouse.x <= to.x && mouse.y >= from.y && mouse.y <= to.y;
     for (std::size_t index = 0; index < rows.size(); ++index) {
         const Location& row = *rows[index];
         const float y = structureTop + static_cast<float>(index) * structureRow - panelScroll.shown / scale;
         if (y + structureRow <= structureTop || y >= structureTop + viewDesign) continue;
         const bool nether = row.nether;
         const bool end = row.end;
+        const int nativeDimension = end ? 2 : nether ? 1 : 0;
+        const bool sameDimension = structureDimension == nativeDimension;
         const auto color = nether ? netherColor : end ? endColor : overworldColor;
-        const bool over = row.found && !end && overList && mouse.y >= at(0, y).y && mouse.y <= at(0, y + structureRowHeight).y;
-        list->AddRectFilled(at(margin, y), at(structureWidth - margin, y + structureRowHeight), over ? lifted : raised, 8 * scale);
+        list->AddRectFilled(at(margin, y), at(structureWidth - margin, y + structureRowHeight), tint(raised, 1), 8 * scale);
         list->AddCircleFilled(at(dotX, y + structureRowHeight / 2), 4 * scale, color);
         write(list, medium, 16, at(nameX, centerY(y, structureRowHeight, medium, 16)), ink, row.name);
         write(list, medium, 15, at(dimensionX, centerY(y, structureRowHeight, medium, 15)), quiet, nether ? "Nether" : end ? "The End" : "Overworld");
         if (row.found) {
             const float valueY = centerY(y, structureRowHeight, medium, 16);
-            textRight(distanceX, valueY, std::format("{:.0f} m", locationDistance(row)), 16, ink);
-            textRight(xX, valueY, std::to_string(row.x), 16, ink);
-            textRight(yX, valueY, row.y, 16, ink);
-            textRight(zX, valueY, std::to_string(row.z), 16, ink);
-            if (over) hovered = &row;
+            const long long shownX = viewAxis(row.x, nativeDimension, structureDimension);
+            const long long shownZ = viewAxis(row.z, nativeDimension, structureDimension);
+            textRight(distanceX, valueY, std::format("{:.0f} m", panelDistance(row)), 16, ink);
+            textRight(xX, valueY, std::to_string(shownX), 16, ink);
+            textRight(yX, valueY, sameDimension ? row.y : "-", 16, sameDimension ? ink : quiet);
+            textRight(zX, valueY, std::to_string(shownZ), 16, ink);
         } else {
             textRight(zX, centerY(y, structureRowHeight, medium, 15), loading && !row.failed ? "..." : "Unavailable", 15, quiet);
         }
     }
     endScroll(list, panelScroll, from, to, static_cast<float>(rows.size()) * structureRow * scale);
-    const float footerTop = structureTop + viewDesign;
-    const float footerMiddle = footerTop + 36;
-    list->AddLine(at(margin, footerTop + 8), at(structureWidth - margin, footerTop + 8), tint(IM_COL32_WHITE, 0.08f), 1);
-    if (!hovered) {
-        write(list, medium, 14, at(margin, footerMiddle - measure(medium, 14, "Ag").y / scale / 2), quiet, "Hover a structure to see its portal position");
-        return;
-    }
-    const bool nether = hovered->nether;
-    const auto target = nether ? overworldColor : netherColor;
-    const float portalY = footerMiddle - measure(medium, 16, "Ag").y / scale / 2;
-    list->AddCircleFilled(at(dotX, footerMiddle), 4 * scale, target);
-    write(list, medium, 16, at(nameX, portalY), ink, "Portal");
-    textRight(xX, portalY, std::to_string(portalAxis(hovered->x, nether)), 16, ink);
-    textRight(yX, portalY, "-", 16, quiet);
-    textRight(zX, portalY, std::to_string(portalAxis(hovered->z, nether)), 16, ink);
-    write(list, medium, 15, at(dimensionX, footerMiddle - measure(medium, 15, "Ag").y / scale / 2), quiet, nether ? "Overworld" : "Nether");
 }
 void menu(ImDrawList* list, ImVec2 screen) {
     static constexpr std::array<const char*, 5> names = {"All mods", "Performance", "HUD", "Visual", "Gameplay"};
@@ -747,7 +770,10 @@ void render() {
         gridScroll = {};
         hud::drop();
         game::setMenuOpen(wanted);
-        if (wanted && mapOpen) panelScroll = {};
+        if (wanted && mapOpen) {
+            panelScroll = {};
+            structureSource.clear();
+        }
         if (!wanted) mapOpen = false;
     }
     updateCapture();
