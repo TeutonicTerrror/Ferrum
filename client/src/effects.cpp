@@ -76,7 +76,6 @@ std::uint64_t lastTarget = 0;
 ULONGLONG lastAttack = 0;
 bool awaitingHit = false;
 Fight current;
-std::atomic<int> requestedLevels = 0;
 std::atomic<bool> hotkey = false;
 std::atomic<bool> killed = false;
 float originalScale = 0;
@@ -700,7 +699,6 @@ void attach() {
     vertex = reinterpret_cast<decltype(vertex)>(memory::findUnique("41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC ? 44 0F 29 4C 24 ? 44 0F 29 44 24 ? 0F 29 7C 24 ? 0F 29 74 24 ? 8B 81"));
     renderMesh = reinterpret_cast<decltype(renderMesh)>(memory::findUnique("55 41 57 41 56 41 54 56 57 53 48 81 EC ? ? ? ? 48 8D AC 24 ? ? ? ? 48 C7 85 ? ? ? ? ? ? ? ? 80 BA ? ? ? ? ? 0F 85 ? ? ? ? 4C 89 CF"));
     createPacket = reinterpret_cast<decltype(createPacket)>(memory::findUnique("56 48 83 EC ? 48 89 CE 81 FA"));
-    if (!createPacket) module(Id::GiveXP).available = false;
     makeRenderContext = reinterpret_cast<decltype(makeRenderContext)>(memory::findUnique("55 41 57 41 56 56 57 53 48 83 EC ? 48 8D 6C 24 ? 48 C7 45 ? ? ? ? ? 4C 89 C6 48 89 D7 49 89 CF"));
     renderItem = reinterpret_cast<decltype(renderItem)>(called("E8 ? ? ? ? 90 48 8D 55 ? 4C 8D 85 ? ? ? ? 48 89 F1 E8 ? ? ? ? 90 80 BF"));
     materials = memory::relative(memory::findUnique("48 8D 15 ? ? ? ? 4C 8D 45 ? E8 ? ? ? ? 90 48 8D 4D ? E8 ? ? ? ? 48 8D 0D ? ? ? ? E8 ? ? ? ? 48 8D 0D ? ? ? ? E8 ? ? ? ? E9 ? ? ? ? 48 8D 0D"), 3);
@@ -720,8 +718,6 @@ void update() {
     static bool packets = false;
     packs::attach();
     clearEffects();
-    const int levels = requestedLevels.exchange(0);
-    if (levels > 0 && module(Id::GiveXP).enabled && world::player() && world::level()) send(std::format("/xp {}L @s", levels));
     auto* self = world::player();
     updateScale();
     updateNametag();
@@ -774,9 +770,6 @@ void drawWorld(void* renderer, void* context) {
     if (shown(Id::Hitboxes)) drawHitboxes(static_cast<std::byte*>(renderer), static_cast<std::byte*>(context));
     if (outlining.exchange(false) && shown(Id::BlockOutline)) drawOutline(static_cast<std::byte*>(renderer), static_cast<std::byte*>(context));
     if (shown(Id::ChunkBorders)) drawBorders(static_cast<std::byte*>(renderer), static_cast<std::byte*>(context));
-}
-void giveXP() {
-    requestedLevels = static_cast<int>(module(Id::GiveXP).number("levels"));
 }
 void trigger() {
     hotkey = true;

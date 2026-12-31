@@ -20,6 +20,7 @@ struct Head {
     float angle;
     std::array<std::uint32_t, 64> pixels;
 };
+void giveXP();
 void saveSkin();
 struct Fuse {
     float seconds;

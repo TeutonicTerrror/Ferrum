@@ -97,6 +97,9 @@ constexpr std::uint32_t runtimeType = 0xFC0DBBB5;
 constexpr std::uint32_t portalType = 0x94211021;
 
 std::atomic<std::uint64_t> hostRuntime = 0;
+std::atomic<int> requestedLevels = 0;
+std::atomic<bool> trackHostXP = false;
+std::byte* addLevels = nullptr;
 std::atomic<bool> autoTotem = false;
 std::atomic<ULONGLONG> lastHostTick = 0;
 std::atomic<bool> instantPortal = false;
@@ -255,10 +258,22 @@ void equipTotem(std::byte* actor, bool remote = false) {
         return;
     }
 }
+void applyLevels(std::byte* player) {
+    constexpr std::size_t levelSlot = 0x6C0 / sizeof(void*);
+    if (!requestedLevels.load()) return;
+    const int levels = requestedLevels.exchange(0);
+    if (levels <= 0 || !addLevels) return;
+    if (at<std::byte**>(player, 0)[levelSlot] != addLevels) {
+        log::info("Give XP skipped an unrecognized player method");
+        return;
+    }
+    callVirtual<void>(player, levelSlot, levels);
+}
 void playerTick(std::byte* actor) {
-    if (autoTotem && hostPlayer(actor)) {
+    if ((autoTotem || trackHostXP) && hostPlayer(actor)) {
         lastHostTick = GetTickCount64();
-        equipTotem(actor);
+        if (trackHostXP) applyLevels(actor);
+        if (autoTotem) equipTotem(actor);
     }
     tickPortal(actor);
 }
@@ -280,7 +295,11 @@ void attachHost() {
     auto* check = memory::findUnique("48 83 EC 28 80 B9 99 02 00 00 00 74 07 31 C0 48 83 C4 28 C3 48 83 C1 08 E8 ? ? ? ? 85 C0 0F 9F C0 48 83 C4 28");
     portalCaller = memory::findUnique("84 C0 74 41 8B 4B 14 8B 43 18 8D 51 01 89 53 14 39 C1 7C 31 89 43 14");
     attachSwap();
-    hostedSwap = serverOffhand && copyStack && tick && memory::hook(tick, reinterpret_cast<void*>(playerTick), reinterpret_cast<void**>(&tickPortal));
+    addLevels = memory::findUnique("55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC 08 02 00 00 48 8D AC 24 80 00 00 00 48 C7 85 80 01 00 00 FE FF FF FF 89 D7 48 89 CE 4C 8D 05 ? ? ? ? 48 8D 55 C8 E8 ? ? ? ? 48 8B 45 C8 F3 0F 2C 40 7C");
+    module(Id::GiveXP).available = addLevels != nullptr;
+    const bool hosted = serverOffhand && tick && memory::hook(tick, reinterpret_cast<void*>(playerTick), reinterpret_cast<void**>(&tickPortal));
+    hostedSwap = hosted && copyStack;
+    log::info("Give XP {}, integrated player tick {}", addLevels != nullptr, hosted);
     module(Id::AutoTotem).available = remoteSwap || hostedSwap;
     module(Id::InstantPortal).available = serverOffhand && portalCaller && check && memory::hook(check, reinterpret_cast<void*>(travel), reinterpret_cast<void**>(&canTravel));
     log::info("Auto Totem {}, Instant Portal {}", module(Id::AutoTotem).available, module(Id::InstantPortal).available);
@@ -292,10 +311,15 @@ void updateHost(std::byte* self) {
     static ULONGLONG nextSwap = 0;
     static std::byte* lastPlayer = nullptr;
     const auto now = GetTickCount64();
+    const auto& xp = module(Id::GiveXP);
+    const bool activeXP = self && xp.enabled && xp.available;
+    trackHostXP = activeXP && tickPortal;
+    if (!activeXP || self != lastPlayer) requestedLevels = 0;
     if (self != lastPlayer) {
         lastPlayer = self;
         nextSwap = now + 500;
     }
+    if (activeXP && (!trackHostXP || now > lastHostTick.load() + 500)) applyLevels(self);
     if (self && remoteSwap && totem.enabled && grabbed() && now >= nextSwap) {
         nextSwap = now + 150;
         if (now > lastHostTick.load() + 500) equipTotem(self, true);
@@ -305,7 +329,7 @@ void updateHost(std::byte* self) {
     const bool mining = miner.enabled && miner.available;
     if (mining) diagonalVeins = miner.flag("diagonal");
     veinLimit = mining ? std::clamp(static_cast<int>(miner.number("limit")), 2, 64) : 0;
-    auto* runtime = self && (autoTotem || instantPortal || mining) ? component(self, runtimeType, 8) : nullptr;
+    auto* runtime = self && (autoTotem || instantPortal || mining || trackHostXP) ? component(self, runtimeType, 8) : nullptr;
     hostRuntime = runtime ? at<std::uint64_t>(runtime, 0) : 0;
 }
 Item describe(std::byte* stack) {
@@ -644,6 +668,10 @@ void update() {
     }
     const std::scoped_lock lock(guard);
     current = std::move(next);
+}
+void giveXP() {
+    const auto& xp = module(Id::GiveXP);
+    if (xp.enabled && xp.available && player() && level()) requestedLevels.fetch_add(std::clamp(static_cast<int>(xp.number("levels")), 1, 1000));
 }
 void saveSkin() {
     exportRequested = true;
