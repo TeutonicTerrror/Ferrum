@@ -34,31 +34,6 @@ Ferrum's features support Minecraft 1.26.71. Other versions start without them.
 
 Everything is stored in `~/.local/share/Ferrum`, except the app menu entry (`~/.local/share/applications/ferrum.desktop`) and its icon. Logs are in its `logs` and `client` folders. If the game crashes, `client/ferrum-crash.log` shows where.
 
-## HUD and shortcuts
-
-Enable the following mods before using their default keys. Change a binding in the mod settings.
-
-| Key | Mod | Action |
-| --- | --- | --- |
-| F6 | Copy Coordinates | Copy the block at your feet as three space-separated numbers. |
-| F7 | Waypoints | Add a marker or remove one within two blocks. Markers last for the current world session. Automatic death waypoints retain the latest death per dimension. |
-| F8 | Skin Stealer | Save the named player's skin to `~/.local/share/Ferrum/client/skins`. Leave the name empty to select the nearest loaded player. |
-| F9 | Chunkbase | Open or close the full nearby structures panel. |
-
-Use **Edit HUD layout** to move Armor, Better Locator Bar, Waypoints and TNT Timer. Armor can display equipped items horizontally. Better Locator Bar uses skins available for loaded players. TNT Timer shows fuse seconds and distance for up to five nearby primed TNT entities.
-
-Connected Glass applies on the next launch. It removes all borders on clear and stained glass blocks, including exposed edges. Pane tops are unchanged.
-
-## Chunkbase
-
-Enable Chunkbase in Gameplay. A live list shows the nearest structures around you while you play. The list updates as you move and when you change dimension. Press F9 for the full panel with coordinates. In the End the list only shows End cities.
-
-The panel shows the nearest village, stronghold, desert temple, jungle temple, ancient city, ocean monument, woodland mansion, pillager outpost, trial chamber, Nether fortress, bastion remnant and ruined portal. Turn on **Minor structures** to also show ruined portals, witch huts, igloos, shipwrecks, ocean ruins and trail ruins. Hover a result to see its projected portal coordinates in the opposite dimension. Ferrum divides Overworld X and Z by eight and rounds down, or multiplies Nether coordinates by eight. Existing portals and terrain can change the exit. A dash in the Y column means the structure finder does not give a height.
-
-The launcher reads the seed from the local save whose database Minecraft has open. For servers or when detection fails, enter a signed numeric seed in the mod settings. Clear the override when changing worlds.
-
-Ferrum predicts structures locally with [Cubiomes Bedrock](https://github.com/FragrantResult186/cubiomes-bedrock). You do not need internet access, Node.js or a browser for this mod. Lookup failures appear in the panel.
-
 ## Test
 
 ```sh
