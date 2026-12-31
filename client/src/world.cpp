@@ -313,13 +313,15 @@ void updateHost(std::byte* self) {
     const auto now = GetTickCount64();
     const auto& xp = module(Id::GiveXP);
     const bool activeXP = self && xp.enabled && xp.available;
+    static ULONGLONG localXPAfter = 0;
+    if (activeXP && (!trackHostXP || self != lastPlayer)) localXPAfter = now + 500;
     trackHostXP = activeXP && tickPortal;
     if (!activeXP || self != lastPlayer) requestedLevels = 0;
     if (self != lastPlayer) {
         lastPlayer = self;
         nextSwap = now + 500;
     }
-    if (activeXP && (!trackHostXP || now > lastHostTick.load() + 500)) applyLevels(self);
+    if (activeXP && (!trackHostXP || (now >= localXPAfter && now > lastHostTick.load() + 500))) applyLevels(self);
     if (self && remoteSwap && totem.enabled && grabbed() && now >= nextSwap) {
         nextSwap = now + 150;
         if (now > lastHostTick.load() + 500) equipTotem(self, true);
