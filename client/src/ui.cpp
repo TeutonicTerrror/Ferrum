@@ -75,10 +75,10 @@ bool button(ImDrawList* list, const char* id, const std::string& label, ImVec2 f
     write(list, medium, 15, {(from.x + to.x - size.x) / 2, (from.y + to.y - size.y) / 2}, hot ? base : ink, label);
     return pressed;
 }
-bool field(const char* id, const char* hint, char* buffer, std::size_t capacity, ImVec2 from, float width) {
+bool field(const char* id, const char* hint, char* buffer, std::size_t capacity, ImVec2 from, float width, bool search = false) {
     const float pad = (34 * scale - 15 * scale) / 2;
     ImGui::PushFont(medium, 15 * scale);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12 * scale, pad));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2((search ? 38 : 12) * scale, pad));
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8 * scale);
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, fade);
     ImGui::PushStyleColor(ImGuiCol_FrameBg, sunken);
@@ -92,6 +92,14 @@ bool field(const char* id, const char* hint, char* buffer, std::size_t capacity,
     ImGui::PopStyleColor(5);
     ImGui::PopStyleVar(3);
     ImGui::PopFont();
+    if (search) {
+        ImDrawList* list = ImGui::GetWindowDrawList();
+        const float x = from.x + 18.5f * scale;
+        const float y = from.y + 16 * scale;
+        const ImU32 color = tint(quiet, 1);
+        list->AddCircle({x, y}, 4.5f * scale, color, 0, 1.5f * scale);
+        list->AddLine({x + 3.2f * scale, y + 3.2f * scale}, {x + 7 * scale, y + 7 * scale}, color, 1.5f * scale);
+    }
     if (ImGui::IsItemActive()) writing = true;
     return ImGui::IsItemDeactivatedAfterEdit();
 }
@@ -135,6 +143,28 @@ void tuneIcon(ImDrawList* list, ImVec2 center, ImU32 color) {
         list->AddCircle({knob, y}, 2.5f * scale, tint(color, 1), 0, line);
     }
 }
+void brandMark(ImDrawList* list, ImVec2 from, float size) {
+    const float unit = size / 512.0f;
+    const auto point = [&](float x, float y) { return from + ImVec2{x * unit, y * unit}; };
+    list->AddRectFilled(from, from + ImVec2{size, size}, tint(base, 1), 112 * unit);
+    list->PathLineTo(point(126, 174));
+    list->PathBezierCubicCurveTo(point(126, 118), point(162, 86), point(216, 86));
+    list->PathBezierCubicCurveTo(point(262, 86), point(292, 98), point(334, 90));
+    list->PathBezierCubicCurveTo(point(372, 83), point(404, 104), point(404, 142));
+    list->PathBezierCubicCurveTo(point(404, 180), point(374, 200), point(336, 196));
+    list->PathBezierCubicCurveTo(point(308, 193), point(286, 190), point(262, 198));
+    list->PathBezierCubicCurveTo(point(238, 206), point(236, 232), point(262, 238));
+    list->PathBezierCubicCurveTo(point(282, 242), point(296, 236), point(318, 236));
+    list->PathBezierCubicCurveTo(point(348, 236), point(366, 254), point(366, 282));
+    list->PathBezierCubicCurveTo(point(366, 310), point(344, 328), point(314, 326));
+    list->PathBezierCubicCurveTo(point(290, 324), point(270, 320), point(252, 334));
+    list->PathBezierCubicCurveTo(point(234, 348), point(238, 366), point(238, 380));
+    list->PathBezierCubicCurveTo(point(238, 408), point(214, 428), point(184, 428));
+    list->PathBezierCubicCurveTo(point(150, 428), point(126, 406), point(126, 372));
+    list->PathBezierCubicCurveTo(point(126, 330), point(138, 310), point(136, 274));
+    list->PathBezierCubicCurveTo(point(134, 236), point(126, 214), point(126, 174));
+    list->PathFillConcave(tint(IM_COL32(239, 239, 236, 255), 1));
+}
 bool adjustable(const Module& entry) {
     return entry.bindable || !entry.settings.empty() || entry.surface != Surface::None;
 }
@@ -175,7 +205,7 @@ void grid(ImDrawList* list, ImVec2 from, ImVec2 to) {
     const float step = (tileHeight + tileGap) * scale;
     const std::string before = search.data();
     int index = 0;
-    field("##search", "Search mods", search.data(), search.size(), {from.x, from.y + 20 * scale}, to.x - from.x);
+    field("##search", "Search mods", search.data(), search.size(), {from.x, from.y + 20 * scale}, to.x - from.x, true);
     if (before != search.data()) gridScroll = {};
     beginScroll(gridScroll, top, bottom);
     for (Module& entry : modules()) {
@@ -400,9 +430,10 @@ std::string liveSource;
 std::string liveServer;
 constexpr int minorFirst = 14;
 constexpr float structureWidth = 720;
-constexpr float structureTop = 84;
+constexpr float structureTop = 88;
 constexpr float structureRow = 48;
-constexpr float structureRowHeight = 42;
+constexpr float structureRowHeight = 44;
+constexpr float structureFooter = 64;
 constexpr int structureVisible = 8;
 long long floorEighth(long long value) {
     return value / 8 - (value % 8 < 0);
@@ -522,9 +553,17 @@ long long portalAxis(long long value, bool fromNether) {
     return value / 8 - (value % 8 < 0);
 }
 void structurePanel(ImDrawList* list, ImVec2 screen) {
-    constexpr ImU32 overworldColor = IM_COL32(134, 223, 175, 255);
-    constexpr ImU32 netherColor = IM_COL32(255, 153, 128, 255);
-    constexpr ImU32 endColor = IM_COL32(202, 173, 253, 255);
+    constexpr ImU32 overworldColor = IM_COL32(126, 194, 156, 255);
+    constexpr ImU32 netherColor = IM_COL32(224, 130, 108, 255);
+    constexpr ImU32 endColor = IM_COL32(168, 146, 209, 255);
+    constexpr float dotX = 40;
+    constexpr float nameX = 56;
+    constexpr float distanceX = 300;
+    constexpr float xX = 376;
+    constexpr float yX = 452;
+    constexpr float zX = 528;
+    constexpr float dimensionX = 572;
+    constexpr float margin = 24;
     const bool minor = module(Id::Chunkbase).flag("minor");
     const bool loading = lookup.status == "loading";
     const bool failed = lookup.status == "seed" || lookup.status == "error" || lookup.status == "timeout";
@@ -544,35 +583,47 @@ void structurePanel(ImDrawList* list, ImVec2 screen) {
         return left->id < right->id;
     });
     const int visible = std::max(1, std::min(static_cast<int>(rows.size()), structureVisible));
-    const float height = failed ? 146.0f : structureTop + static_cast<float>(visible) * structureRow + 8.0f;
     const float viewDesign = failed ? 0.0f : static_cast<float>(visible) * structureRow;
+    const float height = failed ? 152.0f : structureTop + viewDesign + structureFooter;
     const ImVec2 origin = (screen - ImVec2{structureWidth * scale, height * scale}) * 0.5f;
     const auto at = [&](float x, float y) { return origin + ImVec2{x * scale, y * scale}; };
-    const auto center = [&](float x, float y, const std::string& text, float size, ImU32 color) {
-        write(list, medium, size, at(x, y) - measure(medium, size, text) * 0.5f, color, text);
+    const auto centerY = [&](float top, float rowHeight, ImFont* font, float size) {
+        return top + (rowHeight - measure(font, size, "Ag").y / scale) / 2;
     };
-    list->AddRectFilled({0, 0}, screen, IM_COL32(0, 0, 0, 135));
-    list->AddRectFilled(origin, at(structureWidth, height), base, 15 * scale);
-    write(list, strong, 22, at(24, 22), ink, "Nearby structures");
-    if (button(list, "refreshMap", "Refresh", at(structureWidth - 186, 16), at(structureWidth - 98, 50))) requestLocations();
-    if (button(list, "closeMap", "Close", at(structureWidth - 88, 16), at(structureWidth - 4, 50))) isOpen = false;
+    const auto textRight = [&](float edge, float y, const std::string& text, float size, ImU32 color) {
+        write(list, medium, size, at(edge - measure(medium, size, text).x / scale, y), color, text);
+    };
+    list->AddRectFilled({0, 0}, screen, tint(IM_COL32_BLACK, 0.45f));
+    list->AddRectFilled(origin, at(structureWidth, height), tint(base, 1), 14 * scale);
+    write(list, strong, 20, at(margin, centerY(16, 34, strong, 20)), ink, "Nearby structures");
+    if (button(list, "refreshMap", "Refresh", at(structureWidth - 200, 16), at(structureWidth - 116, 50))) requestLocations();
+    if (button(list, "closeMap", "Close", at(structureWidth - 108, 16), at(structureWidth - margin, 50))) isOpen = false;
     if (failed) {
         const char* status = "Seed required";
-        if (lookup.status == "timeout") status = "Search timed out";
-        else if (lookup.status == "error") status = "Search unavailable";
-        center(structureWidth / 2, 99, status, 17, quiet);
+        const char* note = "Set a seed override in Structure Locator settings";
+        if (lookup.status == "timeout") {
+            status = "Search timed out";
+            note = "Refresh to try again";
+        } else if (lookup.status == "error") {
+            status = "Search unavailable";
+            note = "Refresh to try again";
+        }
+        write(list, strong, 16, at(margin, 80), ink, status);
+        write(list, medium, 14, at(margin, 108), quiet, note);
         return;
     }
-    if (loading) write(list, medium, 14, at(236, 29), quiet, std::ranges::any_of(rows, [](const Location* row) { return row->found; }) ? "Updating..." : "Searching...");
-    else write(list, medium, 14, at(236, 29), quiet, "Live");
-    write(list, medium, 14, at(34, 64), quiet, "Structure");
-    center(256, 71, "Distance", 14, quiet);
-    center(338, 71, "X", 14, quiet);
-    center(406, 71, "Y", 14, quiet);
-    center(474, 71, "Z", 14, quiet);
-    write(list, medium, 14, at(552, 64), quiet, "Dimension");
-    const ImVec2 from = at(20, structureTop);
-    const ImVec2 to = at(700, structureTop + viewDesign);
+    const std::string statusText = loading ? (std::ranges::any_of(rows, [](const Location* row) { return row->found; }) ? "Updating" : "Searching") : "Live";
+    const float statusX = margin + measure(strong, 20, "Nearby structures").x / scale + 12;
+    write(list, medium, 14, at(statusX, centerY(16, 34, medium, 14)), quiet, statusText);
+    const float headerY = centerY(64, 20, medium, 14);
+    write(list, medium, 14, at(nameX, headerY), quiet, "Structure");
+    textRight(distanceX, headerY, "Distance", 14, quiet);
+    textRight(xX, headerY, "X", 14, quiet);
+    textRight(yX, headerY, "Y", 14, quiet);
+    textRight(zX, headerY, "Z", 14, quiet);
+    write(list, medium, 14, at(dimensionX, headerY), quiet, "Dimension");
+    const ImVec2 from = at(margin, structureTop);
+    const ImVec2 to = at(structureWidth - margin, structureTop + viewDesign);
     beginScroll(panelScroll, from, to);
     const Location* hovered = nullptr;
     const ImVec2 mouse = ImGui::GetIO().MousePos;
@@ -585,32 +636,38 @@ void structurePanel(ImDrawList* list, ImVec2 screen) {
         const bool end = row.end;
         const auto color = nether ? netherColor : end ? endColor : overworldColor;
         const bool over = row.found && !end && overList && mouse.y >= at(0, y).y && mouse.y <= at(0, y + structureRowHeight).y;
-        list->AddRectFilled(at(20, y), at(700, y + structureRowHeight), over ? lifted : raised, 8 * scale);
-        list->AddCircleFilled(at(36, y + structureRowHeight / 2), 4 * scale, color);
-        write(list, strong, 16, at(50, y + 11), ink, row.name);
-        write(list, medium, 16, at(552, y + 12), color, nether ? "Nether" : end ? "The End" : "Overworld");
+        list->AddRectFilled(at(margin, y), at(structureWidth - margin, y + structureRowHeight), over ? lifted : raised, 8 * scale);
+        list->AddCircleFilled(at(dotX, y + structureRowHeight / 2), 4 * scale, color);
+        write(list, medium, 16, at(nameX, centerY(y, structureRowHeight, medium, 16)), ink, row.name);
+        write(list, medium, 15, at(dimensionX, centerY(y, structureRowHeight, medium, 15)), quiet, nether ? "Nether" : end ? "The End" : "Overworld");
         if (row.found) {
-            center(256, y + 21, std::format("{:.0f} m", locationDistance(row)), 16, ink);
-            center(338, y + 21, std::to_string(row.x), 16, ink);
-            center(406, y + 21, row.y, 16, ink);
-            center(474, y + 21, std::to_string(row.z), 16, ink);
+            const float valueY = centerY(y, structureRowHeight, medium, 16);
+            textRight(distanceX, valueY, std::format("{:.0f} m", locationDistance(row)), 16, ink);
+            textRight(xX, valueY, std::to_string(row.x), 16, ink);
+            textRight(yX, valueY, row.y, 16, ink);
+            textRight(zX, valueY, std::to_string(row.z), 16, ink);
             if (over) hovered = &row;
         } else {
-            center(338, y + 21, loading && !row.failed ? "..." : "Unavailable", 15, quiet);
+            textRight(zX, centerY(y, structureRowHeight, medium, 15), loading && !row.failed ? "..." : "Unavailable", 15, quiet);
         }
     }
     endScroll(list, panelScroll, from, to, static_cast<float>(rows.size()) * structureRow * scale);
-    if (!hovered) return;
+    const float footerTop = structureTop + viewDesign;
+    const float footerMiddle = footerTop + 36;
+    list->AddLine(at(margin, footerTop + 8), at(structureWidth - margin, footerTop + 8), tint(IM_COL32_WHITE, 0.08f), 1);
+    if (!hovered) {
+        write(list, medium, 14, at(margin, footerMiddle - measure(medium, 14, "Ag").y / scale / 2), quiet, "Hover a structure to see its portal position");
+        return;
+    }
     const bool nether = hovered->nether;
     const auto target = nether ? overworldColor : netherColor;
-    list->AddRectFilled(at(20, height + 6), at(700, height + 52), base, 8 * scale);
-    list->AddCircleFilled(at(36, height + 29), 4 * scale, target);
-    write(list, strong, 16, at(50, height + 20), ink, "Portal");
-    center(256, height + 29, "-", 16, quiet);
-    center(338, height + 29, std::to_string(portalAxis(hovered->x, nether)), 16, ink);
-    center(406, height + 29, "-", 16, quiet);
-    center(474, height + 29, std::to_string(portalAxis(hovered->z, nether)), 16, ink);
-    write(list, medium, 16, at(552, height + 21), target, nether ? "Overworld" : "Nether");
+    const float portalY = footerMiddle - measure(medium, 16, "Ag").y / scale / 2;
+    list->AddCircleFilled(at(dotX, footerMiddle), 4 * scale, target);
+    write(list, medium, 16, at(nameX, portalY), ink, "Portal");
+    textRight(xX, portalY, std::to_string(portalAxis(hovered->x, nether)), 16, ink);
+    textRight(yX, portalY, "-", 16, quiet);
+    textRight(zX, portalY, std::to_string(portalAxis(hovered->z, nether)), 16, ink);
+    write(list, medium, 15, at(dimensionX, footerMiddle - measure(medium, 15, "Ag").y / scale / 2), quiet, nether ? "Overworld" : "Nether");
 }
 void menu(ImDrawList* list, ImVec2 screen) {
     static constexpr std::array<const char*, 5> names = {"All mods", "Performance", "HUD", "Visual", "Gameplay"};
@@ -623,7 +680,10 @@ void menu(ImDrawList* list, ImVec2 screen) {
     list->AddRectFilled({0, 0}, screen, tint(IM_COL32_BLACK, 0.45f));
     list->AddRectFilled(from, to, tint(base, 1), 14 * scale);
     list->AddRectFilled(from, {content, to.y}, tint(rail, 1), 14 * scale, ImDrawFlags_RoundCornersLeft);
-    write(list, strong, 20, {from.x + 24 * scale, from.y + 24 * scale}, ink, "Ferrum");
+    const float markSize = 28 * scale;
+    const ImVec2 mark{from.x + 24 * scale, from.y + 22 * scale};
+    brandMark(list, mark, markSize);
+    write(list, strong, 20, {mark.x + markSize + 10 * scale, from.y + 24 * scale}, ink, "Ferrum");
     for (int index = 0; index < static_cast<int>(names.size()); ++index) {
         const ImVec2 row{from.x + 12 * scale, from.y + (headHeight + 38 * static_cast<float>(index)) * scale};
         const ImVec2 end{content - 12 * scale, row.y + 34 * scale};

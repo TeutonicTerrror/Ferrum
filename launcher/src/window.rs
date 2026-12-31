@@ -7,7 +7,7 @@ use crate::paths;
 use crate::process;
 use crate::versions::{self, Version};
 use crate::xbox;
-use eframe::egui::{self, Align2, Color32, FontData, FontDefinitions, FontFamily, FontId, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, vec2};
+use eframe::egui::{self, Align2, Color32, FontData, FontDefinitions, FontFamily, FontId, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -54,6 +54,7 @@ struct Window {
     selected: String,
     page: Page,
     metal: Option<Metal>,
+    logo: Option<egui::TextureHandle>,
     phase: f32,
 }
 fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
@@ -336,7 +337,13 @@ impl eframe::App for Window {
         if let Some(metal) = self.metal {
             metal.paint(ui, screen, self.phase, heat);
         }
-        text(ui, vec2(LEFT, 36.0), Align2::LEFT_TOP, true, 20.0, INK, "Ferrum");
+        let title = if let Some(logo) = &self.logo {
+            ui.painter().image(logo.id(), area(vec2(LEFT, 34.0), vec2(28.0, 28.0), ui), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            LEFT + 38.0
+        } else {
+            LEFT
+        };
+        text(ui, vec2(title, 36.0), Align2::LEFT_TOP, true, 20.0, INK, "Ferrum");
         if let Some((user, address)) = code {
             self.code(ui, &user, &address);
         } else if busy {
@@ -349,6 +356,15 @@ impl eframe::App for Window {
             }
         }
     }
+}
+fn logo(context: &egui::Context) -> Option<egui::TextureHandle> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(include_bytes!("../assets/ferrum.png")));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::ALPHA | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().ok()?;
+    let mut pixels = vec![0u8; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut pixels).ok()?;
+    let image = egui::ColorImage::from_rgba_unmultiplied([info.width as usize, info.height as usize], &pixels[..info.buffer_size()]);
+    Some(context.load_texture("ferrum-logo", image, egui::TextureOptions::LINEAR))
 }
 fn fonts(context: &egui::Context) {
     let mut fonts = FontDefinitions::default();
@@ -377,6 +393,7 @@ pub fn show() -> Result<(), String> {
         let painter = context.egui_ctx.clone();
         let metal = context.gl.as_ref().and_then(|gl| Metal::new(gl).map_err(|error| eprintln!("{error}")).ok());
         fonts(&painter);
+        let logo = logo(&painter);
         thread::spawn(move || {
             match versions::list() {
                 Ok(list) => lock(&shared).versions = list,
@@ -388,7 +405,7 @@ pub fn show() -> Result<(), String> {
                 thread::sleep(Duration::from_secs(3));
             }
         });
-        Ok(Box::new(Window { state, cancel: Arc::new(AtomicBool::new(false)), selected: versions::SUPPORTED.into(), page: Page::Home, metal, phase: 0.0 }))
+        Ok(Box::new(Window { state, cancel: Arc::new(AtomicBool::new(false)), selected: versions::SUPPORTED.into(), page: Page::Home, metal, logo, phase: 0.0 }))
     };
     eframe::run_native("Ferrum", eframe::NativeOptions { viewport, ..Default::default() }, Box::new(create)).map_err(|error| error.to_string())
 }
