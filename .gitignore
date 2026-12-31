@@ -1,3 +1,4 @@
 # Ferrum Client Copyright © 2027 TeutonicTerror (teutonicterror.pages.dev/)
 build/
 .directory
+/launcher/target/

@@ -1,4 +1,5 @@
 // Ferrum Client Copyright © 2027 TeutonicTerror (teutonicterror.pages.dev/)
+#include <limits.h>
 #include <finders.h>
 #include <math.h>
 #include <stdint.h>

@@ -27,6 +27,13 @@ struct Frame {
     D3D12_CPU_DESCRIPTOR_HANDLE target{};
     UINT64 fence = 0;
 };
+struct Generated {
+    ComPtr<ID3D12Resource> resource;
+    D3D12_CPU_DESCRIPTOR_HANDLE write{};
+    D3D12_GPU_DESCRIPTOR_HANDLE read{};
+    ComPtr<ID3D11Texture2D> legacy;
+    ComPtr<ID3D11ShaderResourceView> legacyView;
+};
 enum class Api { None, D3D11, D3D12, Failed };
 constexpr UINT textureSlots = 64;
 
@@ -60,6 +67,11 @@ ID3D12Resource* presented = nullptr;
 ComPtr<ID3D11Texture2D> legacyHistory;
 ComPtr<ID3D11ShaderResourceView> legacyRead;
 ComPtr<ID3D11BlendState> legacyBlend;
+Generated generated[2];
+int lastGenerated = -1;
+int pendingGenerated = -1;
+int generationFactor = 1;
+bool generationActive = false;
 bool remembered = false;
 float persistence = 0;
 LARGE_INTEGER lastFrame{};
@@ -74,10 +86,19 @@ void releaseBuffers() {
     waitFor(fenceValue);
     for (Frame& frame : frames) frame.buffer.Reset();
     frames.clear();
+    for (Generated& buffer : generated) {
+        buffer.resource.Reset();
+        buffer.legacy.Reset();
+        buffer.legacyView.Reset();
+    }
     legacyTarget.Reset();
     history.Reset();
     legacyHistory.Reset();
     legacyRead.Reset();
+    lastGenerated = -1;
+    pendingGenerated = -1;
+    generationFactor = 1;
+    generationActive = false;
     remembered = false;
 }
 void allocateTexture(ImGui_ImplDX12_InitInfo*, D3D12_CPU_DESCRIPTOR_HANDLE* cpu, D3D12_GPU_DESCRIPTOR_HANDLE* gpu) {
@@ -95,6 +116,51 @@ DXGI_FORMAT viewFormat(DXGI_FORMAT format) {
     if (format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB) return DXGI_FORMAT_R8G8B8A8_UNORM;
     if (format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB) return DXGI_FORMAT_B8G8R8A8_UNORM;
     return format;
+}
+bool ensureGenerated(IDXGISwapChain* chain) {
+    if (api == Api::D3D12) {
+        if (generated[0].resource && generated[1].resource) return true;
+        ComPtr<ID3D12Resource> buffer;
+        D3D12_HEAP_PROPERTIES heap{};
+        D3D12_SHADER_RESOURCE_VIEW_DESC view{};
+        if (FAILED(chain->GetBuffer(0, IID_PPV_ARGS(&buffer)))) return false;
+        D3D12_RESOURCE_DESC details = buffer->GetDesc();
+        details.Flags = D3D12_RESOURCE_FLAG_NONE;
+        heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+        view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+        view.Shader4ComponentMapping = D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, D3D12_SHADER_COMPONENT_MAPPING_FORCE_VALUE_1);
+        view.Texture2D.MipLevels = 1;
+        view.Format = viewFormat(details.Format);
+        for (Generated& target : generated) {
+            if (FAILED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &details, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, nullptr, IID_PPV_ARGS(&target.resource)))) {
+                for (Generated& created : generated) created.resource.Reset();
+                return false;
+            }
+            if (!target.write.ptr) allocateTexture(nullptr, &target.write, &target.read);
+            device->CreateShaderResourceView(target.resource.Get(), &view, target.write);
+        }
+        return true;
+    }
+    if (api != Api::D3D11) return false;
+    if (generated[0].legacy && generated[1].legacy) return true;
+    ComPtr<ID3D11Texture2D> buffer;
+    D3D11_TEXTURE2D_DESC details{};
+    if (FAILED(chain->GetBuffer(0, IID_PPV_ARGS(&buffer)))) return false;
+    buffer->GetDesc(&details);
+    details.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    details.MiscFlags = 0;
+    details.Usage = D3D11_USAGE_DEFAULT;
+    details.CPUAccessFlags = 0;
+    for (Generated& target : generated) {
+        if (FAILED(legacyDevice->CreateTexture2D(&details, nullptr, &target.legacy)) || FAILED(legacyDevice->CreateShaderResourceView(target.legacy.Get(), nullptr, &target.legacyView))) {
+            for (Generated& created : generated) {
+                created.legacy.Reset();
+                created.legacyView.Reset();
+            }
+            return false;
+        }
+    }
+    return true;
 }
 bool collectHistory(IDXGISwapChain* chain) {
     if (api == Api::D3D12) {
@@ -183,7 +249,7 @@ bool startModern(IDXGISwapChain* chain, const DXGI_SWAP_CHAIN_DESC& details) {
     for (UINT slot = textureSlots; slot > 0; --slot) freeSlots.push_back(slot - 1);
     setup.Device = device.Get();
     setup.CommandQueue = queue.Get();
-    setup.NumFramesInFlight = 4;
+    setup.NumFramesInFlight = 8;
     setup.RTVFormat = viewFormat(details.BufferDesc.Format);
     setup.SrvDescriptorHeap = textureHeap.Get();
     setup.SrvDescriptorAllocFn = allocateTexture;
@@ -227,7 +293,7 @@ bool collectBuffers(IDXGISwapChain* chain, const DXGI_SWAP_CHAIN_DESC& details) 
     frames = std::move(fresh);
     return true;
 }
-void drawModern(IDXGISwapChain* chain, const DXGI_SWAP_CHAIN_DESC& details) {
+void drawModern(IDXGISwapChain* chain, const DXGI_SWAP_CHAIN_DESC& details, int capture = -1) {
     ComPtr<IDXGISwapChain3> current;
     if (FAILED(chain->QueryInterface(IID_PPV_ARGS(&current))) || !collectBuffers(chain, details)) return;
     Frame& frame = frames[current->GetCurrentBackBufferIndex() % frames.size()];
@@ -243,15 +309,30 @@ void drawModern(IDXGISwapChain* chain, const DXGI_SWAP_CHAIN_DESC& details) {
     ID3D12DescriptorHeap* heaps[] = {textureHeap.Get()};
     commands->SetDescriptorHeaps(1, heaps);
     ImGui_ImplDX12_RenderDrawData(ImGui::GetDrawData(), commands.Get());
-    std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
-    commands->ResourceBarrier(1, &barrier);
+    if (capture >= 0 && generated[capture].resource) {
+        D3D12_RESOURCE_BARRIER captureBarriers[2]{};
+        captureBarriers[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        captureBarriers[0].Transition = {frame.buffer.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE};
+        captureBarriers[1].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        captureBarriers[1].Transition = {generated[capture].resource.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST};
+        commands->ResourceBarrier(2, captureBarriers);
+        commands->CopyResource(generated[capture].resource.Get(), frame.buffer.Get());
+        captureBarriers[0].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
+        captureBarriers[0].Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
+        captureBarriers[1].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+        captureBarriers[1].Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        commands->ResourceBarrier(2, captureBarriers);
+    } else {
+        std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
+        commands->ResourceBarrier(1, &barrier);
+    }
     commands->Close();
     ID3D12CommandList* lists[] = {commands.Get()};
     originalExecute(queue.Get(), 1, lists);
     frame.fence = ++fenceValue;
     queue->Signal(fence.Get(), fenceValue);
 }
-void drawLegacy(IDXGISwapChain* chain) {
+void drawLegacy(IDXGISwapChain* chain, int capture = -1) {
     ComPtr<ID3D11Texture2D> buffer;
     ComPtr<ID3D11RenderTargetView> previous;
     ComPtr<ID3D11DepthStencilView> depth;
@@ -262,19 +343,89 @@ void drawLegacy(IDXGISwapChain* chain) {
     legacyContext->OMGetRenderTargets(1, &previous, &depth);
     legacyContext->OMSetRenderTargets(1, legacyTarget.GetAddressOf(), nullptr);
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+    if (capture >= 0 && generated[capture].legacy) {
+        ComPtr<ID3D11Resource> source;
+        legacyTarget->GetResource(&source);
+        legacyContext->CopyResource(generated[capture].legacy.Get(), source.Get());
+    }
     legacyContext->OMSetRenderTargets(1, previous.GetAddressOf(), depth.Get());
+}
+void drawGenerated(IDXGISwapChain* chain, int previous, float alpha) {
+    DXGI_SWAP_CHAIN_DESC details{};
+    if (previous < 0 || FAILED(chain->GetDesc(&details))) return;
+    const bool modern = api == Api::D3D12;
+    if (modern ? !generated[previous].resource : !generated[previous].legacyView) return;
+    if (modern) ImGui_ImplDX12_NewFrame();
+    else ImGui_ImplDX11_NewFrame();
+    ImGui::NewFrame();
+    const ImTextureID texture = modern ? static_cast<ImTextureID>(generated[previous].read.ptr) : reinterpret_cast<ImTextureID>(generated[previous].legacyView.Get());
+    ImGui::GetBackgroundDrawList()->AddImage(ImTextureRef(texture), {0, 0}, ImGui::GetIO().DisplaySize, {0, 0}, {1, 1}, IM_COL32(255, 255, 255, static_cast<int>(std::clamp(alpha, 0.0f, 1.0f) * 255)));
+    ImGui::Render();
+    if (modern) {
+        waitFor(fenceValue);
+        drawModern(chain, details, -1);
+    } else {
+        drawLegacy(chain, -1);
+    }
+}
+void copyGenerated(IDXGISwapChain* chain, int capture) {
+    if (capture < 0) return;
+    if (api == Api::D3D11) {
+        ComPtr<ID3D11Texture2D> buffer;
+        if (generated[capture].legacy && SUCCEEDED(chain->GetBuffer(0, IID_PPV_ARGS(&buffer)))) legacyContext->CopyResource(buffer.Get(), generated[capture].legacy.Get());
+        return;
+    }
+    if (api != Api::D3D12 || !generated[capture].resource) return;
+    DXGI_SWAP_CHAIN_DESC details{};
+    ComPtr<IDXGISwapChain3> current;
+    if (FAILED(chain->GetDesc(&details)) || FAILED(chain->QueryInterface(IID_PPV_ARGS(&current))) || !collectBuffers(chain, details)) return;
+    waitFor(fenceValue);
+    Frame& frame = frames[current->GetCurrentBackBufferIndex() % frames.size()];
+    D3D12_RESOURCE_BARRIER barriers[2]{};
+    barriers[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    barriers[0].Transition = {frame.buffer.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_DEST};
+    barriers[1].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    barriers[1].Transition = {generated[capture].resource.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE};
+    frame.allocator->Reset();
+    commands->Reset(frame.allocator.Get(), nullptr);
+    commands->ResourceBarrier(2, barriers);
+    commands->CopyResource(frame.buffer.Get(), generated[capture].resource.Get());
+    barriers[0].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+    barriers[0].Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
+    barriers[1].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    barriers[1].Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    commands->ResourceBarrier(2, barriers);
+    commands->Close();
+    ID3D12CommandList* lists[] = {commands.Get()};
+    originalExecute(queue.Get(), 1, lists);
+    frame.fence = ++fenceValue;
+    queue->Signal(fence.Get(), fenceValue);
 }
 void overlay(IDXGISwapChain* chain) {
     DXGI_SWAP_CHAIN_DESC details{};
     LARGE_INTEGER now{};
     LARGE_INTEGER frequency{};
-    if (!start(chain) || FAILED(chain->GetDesc(&details))) return;
+    generationActive = false;
+    pendingGenerated = -1;
+    generationFactor = 1;
+    if (!start(chain) || FAILED(chain->GetDesc(&details))) {
+        lastGenerated = -1;
+        return;
+    }
     QueryPerformanceCounter(&now);
     QueryPerformanceFrequency(&frequency);
     const float elapsed = lastFrame.QuadPart ? static_cast<float>(now.QuadPart - lastFrame.QuadPart) / static_cast<float>(frequency.QuadPart) : 0.016f;
     lastFrame = now;
     hud::sample(elapsed);
     game::frame(elapsed, hud::framesPerSecond());
+    const Module& generation = module(Id::FrameGeneration);
+    if (generation.enabled && game::playing() && !ui::open() && ensureGenerated(chain)) {
+        generationActive = true;
+        generationFactor = std::clamp(2 + static_cast<int>(generation.number("multiplier")), 2, 4);
+        pendingGenerated = lastGenerated < 0 ? 0 : lastGenerated == 0 ? 1 : 0;
+    } else {
+        lastGenerated = -1;
+    }
     if (api == Api::D3D12) ImGui_ImplDX12_NewFrame();
     else ImGui_ImplDX11_NewFrame();
     ImGuiIO& io = ImGui::GetIO();
@@ -285,8 +436,8 @@ void overlay(IDXGISwapChain* chain) {
     blurMotion(chain, elapsed);
     ui::render();
     ImGui::Render();
-    if (api == Api::D3D12) drawModern(chain, details);
-    else drawLegacy(chain);
+    if (api == Api::D3D12) drawModern(chain, details, pendingGenerated);
+    else drawLegacy(chain, pendingGenerated);
 }
 void pace() {
     const Module& pacing = module(Id::FramePacing);
@@ -305,11 +456,26 @@ void pace() {
     }
     nextFrame.QuadPart += interval;
 }
+void presentGenerated(IDXGISwapChain* chain, UINT interval, UINT flags) {
+    if (!generationActive || lastGenerated < 0 || pendingGenerated < 0) return;
+    for (int step = 1; step < generationFactor; ++step) {
+        if (step > 1) copyGenerated(chain, pendingGenerated);
+        drawGenerated(chain, lastGenerated, 1.0f - static_cast<float>(step) / static_cast<float>(generationFactor));
+        originalPresent(chain, interval, flags);
+    }
+    copyGenerated(chain, pendingGenerated);
+}
+void finishGenerated() {
+    if (api == Api::D3D12 && generationActive) waitFor(fenceValue);
+    if (generationActive && pendingGenerated >= 0) lastGenerated = pendingGenerated;
+}
 HRESULT hookPresent(IDXGISwapChain* chain, UINT interval, UINT flags) {
     if (presentDepth || (flags & DXGI_PRESENT_TEST)) return originalPresent(chain, interval, flags);
     ++presentDepth;
     overlay(chain);
+    presentGenerated(chain, interval, flags);
     const HRESULT result = originalPresent(chain, interval, flags);
+    finishGenerated();
     --presentDepth;
     pace();
     return result;
@@ -318,7 +484,9 @@ HRESULT hookPresent1(IDXGISwapChain1* chain, UINT interval, UINT flags, const DX
     if (presentDepth || (flags & DXGI_PRESENT_TEST)) return originalPresent1(chain, interval, flags, parameters);
     ++presentDepth;
     overlay(chain);
+    presentGenerated(chain, interval, flags);
     const HRESULT result = originalPresent1(chain, interval, flags, parameters);
+    finishGenerated();
     --presentDepth;
     pace();
     return result;

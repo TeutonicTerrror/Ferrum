@@ -30,6 +30,11 @@ Setting color(std::string id, std::string name, int value) {
 Setting text(std::string id, std::string name, std::string description, std::string value) {
     return {.id = std::move(id), .name = std::move(name), .description = std::move(description), .kind = Kind::Text, .text = std::move(value)};
 }
+std::vector<Setting> chunkbaseSettings() {
+    std::vector<Setting> list = {toggle("hud", "Always-on HUD", "Shows nearby structures on screen", true), toggle("minor", "Minor structures", "Ruined portals, witch huts, igloos, shipwrecks, ocean ruins and trail ruins", true), text("seed", "Seed override", "Leave blank to detect the active local save", "")};
+    for (const StructureType& info : structureTypes) list.push_back(toggle(structureSetting(info.id), info.name, std::format("Show {} on the always-on HUD", info.name), true));
+    return list;
+}
 Modules build() {
     Modules list;
     const auto add = [&](Module entry) {
@@ -49,6 +54,8 @@ Modules build() {
          .settings = {slider("goal", "Goal", "Only acts when the frame rate stays below this", 60, 30, 360, " FPS"), slider("minimum", "Lowest distance", "Never goes below this", 8, 6, 24, " chunks")}});
     add({.id = Id::FramePacing, .key = "frame_pacing", .name = "Frame Pacing", .description = "Caps frames at even gaps", .category = Category::Performance, .enabled = false,
          .settings = {slider("limit", "Frame rate", "Set it slightly under what you usually get", 60, 30, 360, " FPS")}});
+    add({.id = Id::FrameGeneration, .key = "frame_generation", .name = "Frame Generation", .description = "Generates in-between frames. Adds latency", .category = Category::Performance, .enabled = false,
+         .settings = {choice("multiplier", "Multiplier", {"2x", "3x", "4x"})}});
     add({.id = Id::LighterEffects, .key = "lighter_effects", .name = "Lighter Effects", .description = "Cheaper shadows, clouds and reflections", .category = Category::Performance, .enabled = true});
     add({.id = Id::Fps, .key = "fps", .name = "FPS Counter", .description = "Your frame rate", .enabled = true, .settings = {toggle("lows", "1% low", "The frame rate during your worst moments", true)}, .surface = Surface::Overlay, .x = 0.012f, .y = 0.02f});
     add({.id = Id::FrameTime, .key = "frame_time", .name = "Frame Time", .description = "Milliseconds per frame", .surface = Surface::Overlay, .x = 0.012f, .y = 0.28f});
@@ -104,7 +111,7 @@ Modules build() {
     add({.id = Id::Glass, .key = "connected_glass", .name = "Connected Glass", .description = "Borderless glass textures. Applies next launch", .category = Category::Visual});
     add({.id = Id::LiquidTints, .key = "liquid_tints", .name = "Liquid Tints", .description = "Removes water and lava fog, tint and distortion. Applies next launch", .category = Category::Visual, .enabled = true,
          .settings = {toggle("water", "Water", "Clears fog, tint and distortion under water", true), toggle("lava", "Lava", "Clears fog, tint and distortion in lava", true)}});
-    add({.id = Id::Chunkbase, .key = "chunkbase", .name = "Structure Locator", .description = "Live nearby structures and portal coordinates", .category = Category::Gameplay, .bind = VK_F9, .bindable = true, .triggers = true, .settings = {toggle("minor", "Minor structures", "Ruined portals, witch huts, igloos, shipwrecks, ocean ruins and trail ruins", true), text("seed", "Seed override", "Leave blank to detect the active local save", "")}, .surface = Surface::Overlay, .x = 0.012f, .y = 0.72f});
+    add({.id = Id::Chunkbase, .key = "chunkbase", .name = "Structure Locator", .description = "Live nearby structures and portal coordinates", .category = Category::Gameplay, .bind = VK_F9, .bindable = true, .triggers = true, .settings = chunkbaseSettings(), .surface = Surface::Overlay, .x = 0.012f, .y = 0.72f});
     add({.id = Id::CopyCoordinates, .key = "copy_coordinates", .name = "Copy Coordinates", .description = "Copy block coordinates to the clipboard", .category = Category::Gameplay, .bind = VK_F6, .bindable = true, .triggers = true});
     add({.id = Id::Waypoints, .key = "waypoints", .name = "Waypoints", .description = "Mark this session. Press again nearby to remove", .bind = VK_F7, .bindable = true, .triggers = true, .settings = {toggle("death", "Automatic death waypoint", "Keep the latest death in each dimension", true)}, .surface = Surface::Overlay, .x = 0.02f, .y = 0.32f});
     add({.id = Id::TntTimer, .key = "tnt_timer", .name = "TNT Timer", .description = "Remaining fuse and distance for nearby TNT", .surface = Surface::Overlay, .x = 0.45f, .y = 0.25f});
@@ -116,6 +123,9 @@ float parse(const std::string& text, float fallback) {
     std::from_chars(text.data(), text.data() + text.size(), value);
     return value;
 }
+}
+std::string structureSetting(int id) {
+    return std::format("hud_{}", id);
 }
 float Module::number(std::string_view setting) const {
     for (const Setting& entry : settings) {

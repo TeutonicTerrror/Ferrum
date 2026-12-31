@@ -6,13 +6,19 @@
 #include <vector>
 namespace ferrum {
 enum class Id {
-    FpsBoost, DirectX11, LowFire, NoFog, AdaptiveLod, FramePacing, LighterEffects,
+    FpsBoost, DirectX11, LowFire, NoFog, AdaptiveLod, FramePacing, FrameGeneration, LighterEffects,
     Fps, FrameTime, Cps, Keystrokes, Coordinates, Clock, Ping, Server, Speed, Compass, Armor, ItemCounter, BowCharge, BreakProgress, Combo, Reach, BlockInfo, SprintStatus, PlayerList, DebugInfo, Scoreboard, BossBar, PaperDoll, GameCoordinates, GuiScale, ShulkerPreview,
     Fullbright, XRay, Freelook, Zoom, LookBehind, CinematicCamera, MotionBlur, TimeChanger, ClearWeather, SkyColor, Hitboxes, BlockOutline, ChunkBorders, HealthWarning, OwnNametag, Nickname,
     AlwaysSprint, Sprint, Sneak, TextHotkey, CommandShortcuts, KillSound, Chunkbase, CopyCoordinates, Waypoints, TntTimer, PackSwitcher, Locator, SkinStealer, Glass, LiquidTints,
     Count
 };
 enum class Category { Performance, Hud, Visual, Gameplay, Count };
+struct StructureType {
+    int id;
+    const char* name;
+};
+inline constexpr std::array<StructureType, 19> structureTypes = {{{1, "Village"}, {2, "Stronghold"}, {3, "Nether Fortress"}, {4, "Bastion Remnant"}, {5, "Ruined Portal Nether"}, {6, "Desert Temple"}, {7, "Jungle Temple"}, {8, "Ancient City"}, {9, "Ocean Monument"}, {10, "Woodland Mansion"}, {11, "Pillager Outpost"}, {12, "Trial Chamber"}, {13, "End City"}, {14, "Ruined Portal"}, {15, "Witch Hut"}, {16, "Igloo"}, {17, "Shipwreck"}, {18, "Ocean Ruins"}, {19, "Trail Ruins"}}};
+std::string structureSetting(int id);
 enum class Kind { Toggle, Slider, Choice, Color, Text };
 enum class Surface { None, Overlay, Native };
 struct Setting {

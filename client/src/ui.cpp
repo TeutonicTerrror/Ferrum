@@ -397,11 +397,6 @@ void settingsPage(ImDrawList* list, Module& entry, ImVec2 from, ImVec2 to) {
     endScroll(list, pageScroll, top, bottom, y + pageScroll.shown - top.y + 12 * scale);
     ImGui::PopID();
 }
-struct StructureInfo {
-    int id;
-    const char* name;
-};
-constexpr std::array<StructureInfo, 19> structures = {{{1, "Village"}, {2, "Stronghold"}, {3, "Nether Fortress"}, {4, "Bastion Remnant"}, {5, "Ruined Portal Nether"}, {6, "Desert Temple"}, {7, "Jungle Temple"}, {8, "Ancient City"}, {9, "Ocean Monument"}, {10, "Woodland Mansion"}, {11, "Pillager Outpost"}, {12, "Trial Chamber"}, {13, "End City"}, {14, "Ruined Portal"}, {15, "Witch Hut"}, {16, "Igloo"}, {17, "Shipwreck"}, {18, "Ocean Ruins"}, {19, "Trail Ruins"}}};
 struct Location {
     int id = 0;
     const char* name = "";
@@ -471,7 +466,7 @@ void rebuildRows() {
         lookup.rows.push_back({13, "End City", false, true});
         return;
     }
-    for (const StructureInfo& info : structures) {
+    for (const StructureType& info : structureTypes) {
         if (info.id == 13) continue;
         lookup.rows.push_back({info.id, info.name, info.id >= 3 && info.id <= 5, false});
     }
@@ -567,6 +562,17 @@ void updateLookup() {
     const bool moved = dx * dx + dz * dz >= 256;
     if (lookup.rows.empty() || lookup.source != liveSource || lookup.seed != seed || moved || lookup.status == "idle") requestLocations();
 }
+void toggleStructure(int id) {
+    Module& entry = module(Id::Chunkbase);
+    const std::string key = structureSetting(id);
+    for (Setting& setting : entry.settings) {
+        if (setting.id == key) {
+            setting.value = setting.value > 0.5f ? 0.0f : 1.0f;
+            saveConfig();
+            return;
+        }
+    }
+}
 void structurePanel(ImDrawList* list, ImVec2 screen) {
     constexpr ImU32 overworldColor = IM_COL32(126, 194, 156, 255);
     constexpr ImU32 netherColor = IM_COL32(224, 130, 108, 255);
@@ -657,6 +663,7 @@ void structurePanel(ImDrawList* list, ImVec2 screen) {
     textRight(yX, headerY, "Y", 14, quiet);
     textRight(zX, headerY, "Z", 14, quiet);
     write(list, medium, 14, at(dimensionX, headerY), quiet, "Dimension");
+    textRight(structureWidth - margin, headerY, "HUD", 14, quiet);
     const ImVec2 from = at(margin, structureTop);
     const ImVec2 to = at(structureWidth - margin, structureTop + viewDesign);
     beginScroll(panelScroll, from, to);
@@ -673,6 +680,11 @@ void structurePanel(ImDrawList* list, ImVec2 screen) {
         list->AddCircleFilled(at(dotX, y + structureRowHeight / 2), 4 * scale, color);
         write(list, medium, 16, at(nameX, centerY(y, structureRowHeight, medium, 16)), ink, row.name);
         write(list, medium, 15, at(dimensionX, centerY(y, structureRowHeight, medium, 15)), quiet, nether ? "Nether" : end ? "The End" : "Overworld");
+        const ImVec2 toggleAt = at(structureWidth - margin - 36, y + (structureRowHeight - 20) / 2);
+        ImGui::PushID(row.id);
+        if (area("hud", toggleAt, toggleAt + ImVec2{36 * scale, 20 * scale})) toggleStructure(row.id);
+        switchPlate(list, toggleAt, module(Id::Chunkbase).flag(structureSetting(row.id)));
+        ImGui::PopID();
         if (row.found) {
             const float valueY = centerY(y, structureRowHeight, medium, 16);
             const long long shownX = viewAxis(row.x, nativeDimension, structureDimension);
@@ -728,9 +740,11 @@ void menu(ImDrawList* list, ImVec2 screen) {
 std::vector<NearbyStructure> nearbyStructures() {
     std::vector<NearbyStructure> list;
     if (!liveReady) return list;
-    const bool minor = module(Id::Chunkbase).flag("minor");
+    const Module& entry = module(Id::Chunkbase);
+    if (!entry.flag("hud")) return list;
+    const bool minor = entry.flag("minor");
     for (const Location& row : lookup.rows) {
-        if (!row.found || (!minor && row.id >= minorFirst)) continue;
+        if (!row.found || (!minor && row.id >= minorFirst) || !entry.flag(structureSetting(row.id))) continue;
         list.push_back({row.name, locationDistance(row)});
     }
     std::ranges::sort(list, {}, &NearbyStructure::distance);

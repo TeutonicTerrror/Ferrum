@@ -115,10 +115,8 @@ fn link(ui: &Ui, name: &str, right: Vec2, label: &str) -> bool {
     response.clicked()
 }
 fn open(address: &str) {
-    if address.starts_with("https://") {
-        if let Ok(mut child) = Command::new("xdg-open").arg(address).spawn() {
-            thread::spawn(move || child.wait());
-        }
+    if address.starts_with("https://") && let Ok(mut child) = Command::new("xdg-open").arg(address).spawn() {
+        thread::spawn(move || child.wait());
     }
 }
 impl Window {

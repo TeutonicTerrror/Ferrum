@@ -235,10 +235,8 @@ fn build(access: &str, previous: &Value) -> Result<Value, String> {
     };
     let authorize = |party: &str| -> Result<Value, String> {
         let request = json!({ "AccessToken": ticket, "AppId": CLIENT, "deviceToken": device["Token"], "Sandbox": "RETAIL", "UseModernGamertag": true, "SiteName": "user.auth.xboxlive.com", "RelyingParty": party, "OfferTermsAcceptance": true, "AcceptOffers": true, "ProofKey": identity.proof() });
-        if let Ok(answer) = identity.post("https://sisu.xboxlive.com/authorize", &request, 1) {
-            if answer["AuthorizationToken"]["Token"].is_string() {
-                return Ok(answer["AuthorizationToken"].clone());
-            }
+        if let Ok(answer) = identity.post("https://sisu.xboxlive.com/authorize", &request, 1) && answer["AuthorizationToken"]["Token"].is_string() {
+            return Ok(answer["AuthorizationToken"].clone());
         }
         direct(party, true).or_else(|_| direct(party, false))
     };

@@ -101,7 +101,7 @@ fn transform(image: &[u8], glass: bool) -> Option<Vec<u8>> {
     let shift = frame * FLAME_SHIFT / 16;
     let mut output = vec![0u8; stride * details.height as usize];
     let mut encoded = Vec::new();
-    if frame == 0 || details.height as usize % frame != 0 {
+    if frame == 0 || !(details.height as usize).is_multiple_of(frame) {
         return None;
     }
     if glass {
